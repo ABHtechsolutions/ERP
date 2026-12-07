@@ -290,6 +290,21 @@ def create_app(
             active_staff(connection, credentials, ("management",))
             return staff_workflows.audit(connection)
 
+    @app.get("/api/v1/staff/audit-summary.csv")
+    def export_staff_audit_summary(credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            events = staff_workflows.audit(connection)
+        output = StringIO(newline="")
+        writer = csv.writer(output)
+        writer.writerow(("occurred_at", "role", "module", "action"))
+        writer.writerows((row["occurred_at"].isoformat(), row["role"], row["module"], row["action"])
+                         for row in events)
+        return Response(output.getvalue(), media_type="text/csv", headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": 'attachment; filename="recent-audit-activity.csv"',
+        })
+
     @app.get("/api/v1/staff/mentees")
     def staff_mentees(credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"
@@ -314,6 +329,24 @@ def create_app(
         with engine.begin() as connection:
             active_staff(connection, credentials, ("mentor",))
             return staff_operations.rows(connection, "SELECT * FROM portal.mentees_at_risk()")
+
+    @app.post("/api/v1/staff/management/guardian-authorizations/{student_id}", status_code=204)
+    def register_guardian_authorization(student_id: UUID, body: staff_workflows.GuardianAuthorization,
+                                        credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            staff_workflows.require_ok(connection.scalar(text("""
+                SELECT portal.manage_guardian_authorization(:student,:reference,:channel,:email,:expires_at,false)
+            """), {"student": student_id, **body.model_dump()}))
+
+    @app.post("/api/v1/staff/management/guardian-authorizations/{student_id}/revoke", status_code=204)
+    def revoke_guardian_authorization(student_id: UUID, body: staff_workflows.GuardianAuthorizationRevocation,
+                                      credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            staff_workflows.require_ok(connection.scalar(text("""
+                SELECT portal.manage_guardian_authorization(:student,:reference,NULL,NULL,NULL,true)
+            """), {"student": student_id, **body.model_dump()}))
 
     @app.post("/api/v1/staff/mentees/{student_id}/guardian-followups", status_code=204)
     def staff_schedule_guardian_followup(student_id: UUID, body: staff_workflows.GuardianFollowup,

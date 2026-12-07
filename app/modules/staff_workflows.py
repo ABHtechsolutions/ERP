@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import HTTPException
-from pydantic import AwareDatetime, BaseModel, StringConstraints, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import Connection, text
 
 Kind = Literal["course_publication", "result_publication", "institution_notice"]
@@ -69,11 +69,18 @@ def queue(connection: Connection) -> list[dict]:
 
 
 def inbox(connection: Connection) -> list[dict]:
-    return [dict(row) for row in connection.execute(text("SELECT * FROM portal.staff_inbox()")).mappings()]
+    return [dict(row) for row in connection.execute(text("""
+        SELECT * FROM portal.staff_inbox()
+        UNION ALL
+        SELECT id,NULL,kind,created_at,read_at,NULL,NULL FROM portal.mentor_risk_inbox()
+        ORDER BY created_at DESC,id DESC LIMIT 100
+    """)).mappings()]
 
 
 def mark_read(connection: Connection, notification_id: UUID) -> None:
-    if not connection.scalar(text("SELECT portal.read_staff_notice(:id)"), {"id": notification_id}):
+    params = {"id": notification_id}
+    if not (connection.scalar(text("SELECT portal.read_staff_notice(:id)"), params)
+            or connection.scalar(text("SELECT portal.read_mentor_risk_notice(:id)"), params)):
         raise HTTPException(404, "Notification not found")
 
 
@@ -91,6 +98,23 @@ class MentorCase(BaseModel):
         if self.follow_up_at is not None and self.follow_up_at.utcoffset() is None:
             raise ValueError("Include a time zone for the follow-up.")
         return self
+
+
+class GuardianAuthorization(BaseModel):
+    reference: Title
+    channel: Literal["phone", "email", "meeting"]
+    email: Annotated[str, Field(pattern=r"^[A-Za-z0-9._+%-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}$", max_length=254)] | None = None
+    expires_at: AwareDatetime
+
+    @model_validator(mode="after")
+    def match_email_channel(self):
+        if (self.channel == "email") != (self.email is not None):
+            raise ValueError("Provide a destination only for email authorization.")
+        return self
+
+
+class GuardianAuthorizationRevocation(BaseModel):
+    reference: Title
 
 
 class GuardianFollowup(BaseModel):

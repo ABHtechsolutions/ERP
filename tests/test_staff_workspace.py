@@ -7,9 +7,10 @@ from sqlalchemy import create_engine, text
 
 from app.main import create_app
 from scripts.seed_students import seed
+from scripts.run_mentor_worker import demo_delivery, run
 
 
-def test_staff_session_has_one_active_tenant_role():
+def test_staff_session_has_one_active_tenant_role(tmp_path):
     owner = create_engine(os.environ["PORTAL_TEST_OWNER_URL"])
     assert owner.url.database == "student_portal_test"
     password = secrets.token_urlsafe(24)
@@ -96,10 +97,21 @@ def test_staff_session_has_one_active_tenant_role():
                            json={**followup, "authorization_reference": ""}).status_code == 422
         assert client.post(f"{mentees_path}/{south.student_id}/guardian-followups",
                            headers=bearer(mentor), json=followup).status_code == 404
+        assert client.post(guardian_path, headers=bearer(mentor), json=followup).status_code == 404
+        auth_path=f"/api/v1/staff/management/guardian-authorizations/{north_peer.student_id}"
+        assert client.post(auth_path, headers=bearer(mentor), json={
+            "reference": followup["authorization_reference"], "channel": "phone", "expires_at": "2040-01-01T00:00:00Z",
+        }).status_code == 403
+        with owner.begin() as connection:
+            connection.execute(text("""
+                INSERT INTO portal.guardian_authorizations(institution_id,student_user_id,reference,channel,expires_at)
+                VALUES(:campus,:student,:reference,'phone','2040-01-01T00:00:00Z')
+            """), {"campus":north.institution_id,"student":north_peer.user_id,
+                   "reference":followup["authorization_reference"]})
         for _ in range(2):
             assert client.post(guardian_path, headers=bearer(mentor), json=followup).status_code == 204
         assert client.post(guardian_path, headers=bearer(mentor),
-                           json={**followup, "channel": "email"}).status_code == 409
+                           json={**followup, "channel": "email"}).status_code == 404
         overview = client.get(profile_path, headers=bearer(mentor)).raise_for_status().json()
         assert overview["published_results"] == []
         [contact] = overview["guardian_followups"]
@@ -157,9 +169,61 @@ def test_staff_session_has_one_active_tenant_role():
         [risk] = client.get(alerts, headers=bearer(mentor)).raise_for_status().json()
         assert risk["student_id"] == str(north_peer.student_id)
         assert risk["attendance_risk"] and not risk["assignment_risk"]
+        with owner.begin() as connection:
+            for ref, revoked in (("verified-email", None), ("revoked-email", "2025-03-01T00:00:00Z"),
+                                 ("revoke-before-delivery", None)):
+                connection.execute(text("""
+                    INSERT INTO portal.guardian_authorizations
+                        (institution_id,student_user_id,reference,channel,email,expires_at,revoked_at)
+                    VALUES(:campus,:student,:ref,'email','guardian@college.example','2040-01-01',:revoked)
+                """), {"campus": north.institution_id, "student": north_peer.user_id, "ref": ref, "revoked": revoked})
+        message = {**followup, "id": str(uuid4()), "channel": "email", "authorization_reference": "verified-email",
+                   "follow_up_at": "2025-04-01T09:00:00Z"}
+        assert client.post(guardian_path, headers=bearer(mentor),
+                           json={**message, "authorization_reference":"revoked-email"}).status_code == 404
+        assert client.post(guardian_path, headers=bearer(mentor), json=message).status_code == 204
+        assert client.post(guardian_path, headers=bearer(mentor), json={
+            **message, "id": str(uuid4()), "authorization_reference": "revoke-before-delivery",
+        }).status_code == 204
+        with owner.begin() as connection:
+            connection.execute(text("""
+                UPDATE portal.guardian_authorizations SET revoked_at=now()
+                WHERE institution_id=:campus AND reference='revoke-before-delivery'
+            """), {"campus": north.institution_id})
+        runtime = create_engine(os.environ["PORTAL_TEST_RUNTIME_URL"])
+        with runtime.connect() as connection:
+            assert not connection.scalar(text("""
+                SELECT has_function_privilege(current_user,'portal.next_guardian_message()','execute')
+            """))
+        runtime.dispose()
+        delivery = demo_delivery(tmp_path)
+        assert run(owner, delivery) == 1
+        assert run(owner, delivery) == 0
+        [email] = tmp_path.glob("*.eml")
+        assert "To: guardian@college.example" in email.read_text()
+        assert followup["note"] not in email.read_text()
+        inbox = "/api/v1/staff/notifications"
+        [notice] = client.get(inbox, headers=bearer(mentor)).raise_for_status().json()
+        assert notice["kind"] == "mentor_risk" and not notice["read_at"]
+        assert client.put(f"{inbox}/{notice['id']}/read", headers=bearer(mentor)).status_code == 204
+        assert client.get(inbox, headers=bearer(mentor)).json()[0]["read_at"]
 
         south_token = client.post(staff_login, json={**credentials, "institution": south.institution}).json()["access_token"]
         management = choose(south_token, "management").json()["access_token"]
+        authorization = {"reference": "Approved synthetic guardian", "channel": "email",
+                         "email": "guardian@south.example", "expires_at": "2040-03-01T00:00:00Z"}
+        assert client.post(auth_path, headers=bearer(management), json=authorization).status_code == 404
+        south_auth = f"/api/v1/staff/management/guardian-authorizations/{south.student_id}"
+        assert client.post(south_auth, headers=bearer(management), json=authorization).status_code == 204
+        assert client.post(south_auth + "/revoke", headers=bearer(management),
+                           json={"reference": authorization["reference"]}).status_code == 204
+        audit_export = "/api/v1/staff/audit-summary.csv"
+        assert client.get(audit_export, headers=bearer(mentor)).status_code == 403
+        audit_report = client.get(audit_export, headers=bearer(management)).raise_for_status()
+        assert audit_report.headers["cache-control"] == "no-store"
+        assert audit_report.text.splitlines()[0] == "occurred_at,role,module,action"
+        assert "guardian_authorization" in audit_report.text
+        assert authorization["email"] not in audit_report.text and authorization["reference"] not in audit_report.text
         assert client.get(dashboard, headers=bearer(management)).json()["metrics"]["Students"] == 2
 
         policy = "/api/v1/staff/management/mentor-policy"

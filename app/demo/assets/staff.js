@@ -123,6 +123,7 @@ function render(data) {
     }
     if (role === "management") {
       addTool("Operations queues", "See open work across campus teams", managementWork);
+      addTool("Guardian authorizations", "Register or revoke approved contact", guardianAuthorizations);
       addTool("Mentor risk policy", "Set the overdue assignment threshold", mentorRiskPolicy);
       addTool("Audit log", "Review recorded staff activity", auditPanel);
     }
@@ -355,6 +356,7 @@ async function inboxPanel() {
       approval_requested: ["Approval requested", "View approvals", approvalPanel],
       approval_decided: ["Approval decision available", "View approvals", approvalPanel],
       hr_leave_decided: ["Leave decision available", "View my leave", () => leavePanel(false)],
+      mentor_risk: ["Mentee risk detected", "View risk alerts", mentorRiskPanel],
       payroll_input_reviewed: ["Payroll input reviewed", "View payroll inputs", () => payrollPanel("hr")],
     };
     const [title, actionLabel, open] = routes[item.kind];
@@ -369,7 +371,8 @@ async function inboxPanel() {
 
 async function auditPanel() {
   const events = await api("/audit");
-  panel.replaceChildren(element("h3", "Audit log"));
+  panel.replaceChildren(element("h3", "Audit log"),
+    button("Export recent activity CSV", () => downloadStaffFile("/audit-summary.csv", "recent-audit-activity.csv")));
   if (!events.length) panel.append(element("p", "No audit entries."));
   const list = element("ul");
   for (const entry of events) {
@@ -1472,4 +1475,28 @@ async function mentorRiskPolicy() {
     });
     await mentorRiskPolicy();
   }));
+}
+
+async function guardianAuthorizations() {
+  const path = "/management/guardian-authorizations/";
+  panel.replaceChildren(element("h3", "Guardian authorizations"),
+    form("Register authorization", [
+      field("Student ID", "student"),
+      field("Institutional authorization reference", "reference"),
+      field("Approved contact channel (phone, email, or meeting)", "channel"),
+      fillField("Authorized address for email only", "email", "", "email", false),
+      field("Authorization expiration", "expires_at", "datetime-local"),
+    ], async ({student, reference, channel, email, expires_at}) => {
+      await api(path + encodeURIComponent(student), "POST", {
+        reference, channel, email: email || null, expires_at: new Date(expires_at).toISOString(),
+      });
+      message.textContent = "Guardian authorization registered.";
+    }),
+    form("Revoke authorization", [
+      field("Student ID", "student"),
+      field("Institutional authorization reference", "reference"),
+    ], async ({student, reference}) => {
+      await api(path + encodeURIComponent(student) + "/revoke", "POST", {reference});
+      message.textContent = "Guardian authorization revoked.";
+    }));
 }
