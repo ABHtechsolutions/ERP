@@ -50,6 +50,10 @@ function render(data) {
     }
     if (data.active_role.code === "mentor") nav.append(button("Mentees", menteesPanel));
     if (data.active_role.code === "user_admin") nav.append(button("Staff accounts", staffAccountsPanel));
+    if (data.active_role.code === "exam_cell") nav.append(button("Exams and hall tickets", examCellPanel));
+    if (["finance","management"].includes(data.active_role.code)) {
+      nav.append(button("Finance", () => financeLedgerPanel(data.active_role.code)));
+    }
     if (data.active_role.code === "finance") nav.append(button("Payment review", financePanel));
     if (data.active_role.code === "support") nav.append(button("Support", supportPanel));
   }
@@ -151,6 +155,7 @@ function field(label, name, type = "text") {
   const wrapper = element("label", label);
   const input = element(type === "textarea" ? "textarea" : "input");
   if (type !== "textarea") input.type = type;
+  if (type === "number" && ["amount", "fee"].includes(name)) input.step = "0.01";
   input.name = name;
   input.required = true;
   wrapper.append(input);
@@ -797,5 +802,213 @@ async function coordinatorOffering(offering) {
         }));
     }
     panel.append(row);
+  }
+}
+
+async function examCellPanel() {
+  const offerings = await api("/exam-cell/offerings");
+  panel.replaceChildren(element("h3","Exams and hall tickets"));
+  if (!offerings.length) panel.append(element("p","No published offerings in your departments."));
+  for (const offering of offerings) {
+    const row = element("article");
+    row.append(element("h4",offering.code + " · " + offering.title),
+      element("p",offering.department),button("View exams",() => examsForOffering(offering)));
+    panel.append(row);
+  }
+}
+
+function examForm(path, offering, current = {}) {
+  const title = field("Exam title","title");
+  title.querySelector("input").value = current.title || "";
+  const room = field("Room","room");
+  room.querySelector("input").required = false;
+  room.querySelector("input").value = current.room || "";
+  const visibility = choices("Visibility","published",[["false","Draft"],["true","Publish to students"]]);
+  visibility.querySelector("select").value = String(current.published || false);
+  if (current.published) visibility.querySelector("select").options[0].disabled = true;
+  return form(current.id ? "Save exam" : "Create exam",[
+    title,dateTimeInput("Starts","starts_at",current.starts_at),dateTimeInput("Ends","ends_at",current.ends_at),room,visibility,
+  ],async (data) => {
+    await api(path + "/" + (current.id || crypto.randomUUID()),"PUT",{
+      title:data.title,room:data.room || null,starts_at:new Date(data.starts_at).toISOString(),
+      ends_at:new Date(data.ends_at).toISOString(),published:data.published==="true",
+    });
+    await examsForOffering(offering);
+  });
+}
+
+async function examsForOffering(offering) {
+  const path = "/exam-cell/offerings/" + offering.id + "/exams";
+  const exams = await api(path);
+  panel.replaceChildren(element("h3",offering.title),button("Back to offerings",examCellPanel),
+    examForm(path,offering));
+  for (const exam of exams) {
+    const row = element("article");
+    row.append(element("h4",exam.title),
+      element("p",new Date(exam.starts_at).toLocaleString() + " · " + (exam.published ? labelFor(exam.status) : "Draft")),
+      button("View roster",() => examRoster(offering,exam)));
+    if (exam.status!=="cancelled") {
+      row.append(examForm(path,offering,exam),button("Cancel exam",async () => {
+        const {title,starts_at,ends_at,room,published} = exam;
+        await api(path + "/" + exam.id,"PUT",{title,starts_at,ends_at,room,published,status:"cancelled"});
+        await examsForOffering(offering);
+      }));
+    }
+    panel.append(row);
+  }
+}
+
+async function examRoster(offering, exam) {
+  const base = "/exam-cell/exams/" + exam.id;
+  const rows = await api(base + "/roster");
+  panel.replaceChildren(element("h3",exam.title),button("Back to exams",() => examsForOffering(offering)));
+  if (!rows.length) panel.append(element("p","No students are enrolled in this offering."));
+  for (const row of rows) {
+    const card = element("article");
+    card.append(element("h4",row.student + " · " + row.roll_number),element("p",labelFor(row.eligibility)));
+    if (row.eligibility_note) card.append(element("p",row.eligibility_note));
+    if (exam.status!=="cancelled") {
+      const statusField = choices("Eligibility","eligibility",[["pending","Pending"],["eligible","Eligible"],
+        ["ineligible","Ineligible"]]);
+      statusField.querySelector("select").value = row.eligibility==="unregistered" ? "pending" : row.eligibility;
+      card.append(form("Save eligibility",[statusField,field("Reason","reason")],async (data) => {
+        await api(base + "/eligibility/" + row.user_id,"PUT",data);
+        await examRoster(offering,exam);
+      }));
+      if (row.has_ticket) card.append(element("p","Current hall ticket is available in the Student Portal."));
+      else if (exam.published && row.eligibility==="eligible") {
+        card.append(button("Issue hall ticket",async () => {
+          await api(base + "/hall-tickets/" + row.user_id,"PUT");
+          await examRoster(offering,exam);
+        }));
+      }
+    }
+    panel.append(card);
+  }
+}
+
+async function financeLedgerPanel(role, term = "", overdue = false) {
+  const params = new URLSearchParams({term, overdue});
+  const invoices = await api("/finance/invoices?" + params);
+  const search = field("Search reference, name or roll number","term");
+  search.querySelector("input").value = term;
+  search.querySelector("input").required = false;
+  const pastDue = choices("Invoice view","overdue",[["false","All invoices"],["true","Overdue only"]]);
+  pastDue.querySelector("select").value = String(overdue);
+  panel.replaceChildren(element("h3","Finance ledger"),
+    form("Filter invoices",[search,pastDue],data => financeLedgerPanel(role,data.term,data.overdue==="true")),
+    button("Reconciliation",() => financeReconciliation(role)),
+    button("Adjustment queue",() => financeAdjustments(role)));
+  if (role==="finance") panel.append(button("Issue invoice",financeInvoiceForm));
+  if (!invoices.length) panel.append(element("p","No matching invoices."));
+  for (const invoice of invoices) {
+    const card = element("article");
+    card.append(element("h4",invoice.reference + " · " + invoice.student),
+      element("p","Due " + invoice.due_on + " · Outstanding " + formatStaffMoney(invoice.outstanding_paise)),
+      button("Open invoice",() => financeInvoiceDetails(role,invoice)));
+    panel.append(card);
+  }
+}
+
+async function financeInvoiceForm(term = "") {
+  panel.replaceChildren(element("h3","Issue invoice"),button("Back to ledger",() => financeLedgerPanel("finance")),
+    form("Find student",[field("Name or roll number","term")],data => financeInvoiceForm(data.term)));
+  if (!term) return;
+  const students = await api("/finance/students?term=" + encodeURIComponent(term));
+  if (!students.length) {
+    panel.append(element("p","No students match the search."));
+    return;
+  }
+  panel.append(form("Issue invoice",[
+    choices("Student","student_id",students.map(s => [s.id,s.student + " · " + s.roll_number])),
+    field("Invoice reference","reference"),field("Description","description"),
+    field("Due date","due_on","date"),field("Amount in rupees","amount","number"),
+  ],async (data) => {
+    await api("/finance/invoices","POST",{
+      id:crypto.randomUUID(),student_id:data.student_id,reference:data.reference,description:data.description,
+      due_on:data.due_on,amount_paise:Math.round(Number(data.amount)*100),
+    });
+    await financeLedgerPanel("finance",data.reference);
+  }));
+}
+
+async function financeInvoiceDetails(role, invoice) {
+  const payments = await api("/finance/invoices/" + invoice.id + "/payments");
+  panel.replaceChildren(element("h3",invoice.reference),element("p",invoice.description),
+    element("p",invoice.student + " · " + invoice.roll_number),button("Back to ledger",() => financeLedgerPanel(role)),
+    button("View adjustments",() => financeAdjustments(role,invoice.id)));
+  for (const payment of payments) {
+    const card = element("article");
+    card.append(element("p",[labelFor(payment.method),labelFor(payment.status),formatStaffMoney(payment.amount_paise)].join(" · ")));
+    panel.append(card);
+  }
+  if (role==="finance") {
+    if (invoice.outstanding_paise>0) {
+      panel.append(button("Send Student reminder",async () => {
+        await api("/finance/invoices/" + invoice.id + "/reminder","PUT");
+        message.textContent = "Reminder available in the Student inbox.";
+      }));
+    }
+    const refundable = payments.filter(p => p.refundable_paise>0);
+    const kinds = [["concession","Concession"],["discount","Discount"],["scholarship","Scholarship"]];
+    if (refundable.length) kinds.push(["refund","Refund"]);
+    panel.append(form("Request adjustment",[
+      choices("Adjustment type","kind",kinds),
+      choices("Original payment for refunds","payment_id",[["","None"],...refundable.map(p =>
+        [p.id,labelFor(p.method) + " · " + formatStaffMoney(p.refundable_paise) + " refundable"])]),
+      field("Amount in rupees","amount","number"),field("Reason","reason","textarea"),
+    ],async (data) => {
+      await api("/finance/adjustments","POST",{
+        id:crypto.randomUUID(),invoice_id:invoice.id,payment_id:data.payment_id || null,kind:data.kind,
+        amount_paise:Math.round(Number(data.amount)*100),reason:data.reason,
+      });
+      await financeAdjustments(role,invoice.id);
+    }));
+  }
+}
+
+async function financeAdjustments(role, invoice = null) {
+  const path = "/finance/adjustments";
+  const rows = await api(path + (invoice ? "?invoice_id=" + invoice : ""));
+  panel.replaceChildren(element("h3","Fee adjustment queue"),button("Back to ledger",() => financeLedgerPanel(role)));
+  if (!rows.length) panel.append(element("p","No fee adjustment requests."));
+  for (const row of rows) {
+    const card = element("article");
+    card.append(element("h4",row.reference + " · " + row.student),
+      element("p",[labelFor(row.kind),formatStaffMoney(row.amount_paise),labelFor(row.status)].join(" · ")),
+      element("p",row.reason));
+    if (row.decision_reason) card.append(element("p",row.decision_reason));
+    if (row.external_reference) card.append(element("p","External refund reference: " + row.external_reference));
+    if (row.may_review) {
+      card.append(form("Save decision",[
+        choices("Outcome","outcome",[["approved","Approve"],["rejected","Reject"]]),field("Reason","reason"),
+      ],async (data) => {
+        await api(path + "/" + row.id + "/decision","PUT",data);
+        await financeAdjustments(role,invoice);
+      }));
+    } else if (role==="finance" && row.kind==="refund" && row.status==="approved") {
+      card.append(form("Record completed refund",[field("External transaction reference","reference")],async (data) => {
+        await api(path + "/" + row.id + "/refund","PUT",data);
+        await financeAdjustments(role,invoice);
+      }));
+    }
+    panel.append(card);
+  }
+}
+
+async function financeReconciliation(role, from = "", through = "") {
+  const start = field("From","from_on","date");
+  const end = field("Through","through_on","date");
+  start.querySelector("input").value = from;
+  end.querySelector("input").value = through;
+  panel.replaceChildren(element("h3","Payment reconciliation"),
+    button("Back to ledger",() => financeLedgerPanel(role)),
+    form("View reconciliation",[start,end],data => financeReconciliation(role,data.from_on,data.through_on)));
+  if (!from || !through) return;
+  const rows = await api("/finance/reconciliation?" + new URLSearchParams({from_on:from,through_on:through}));
+  if (!rows.length) panel.append(element("p","No transactions in this date range."));
+  for (const row of rows) {
+    panel.append(element("p",[labelFor(row.method),labelFor(row.mode),labelFor(row.status),
+      row.payments + " transactions",formatStaffMoney(row.amount_paise)].join(" · ")));
   }
 }

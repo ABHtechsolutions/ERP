@@ -137,3 +137,12 @@ Use the demo Employee account to request leave in **My leave**, then switch to t
 The **Hostel and transport** workspace manages room and route inventory, ordered route stops, capacity and dated allocations. Start dates are inclusive and departure dates are exclusive. Paid allocations create invoices in the shared fee ledger, and students can see their assignments under **Fees and payments → Hostel and transport**. Releasing an allocation restores availability on the departure date and keeps the existing invoice and payment history. Fee adjustments and refunds are separate finance workflows.
 
 The **Academic Coordination** role allocates faculty and creates or publishes timetable entries for authorized departments. Published updates appear in the Student timetable and inbox. Overlapping published classes and exam room conflicts are rejected. Attendance already published for a class prevents timetable edits to that record.
+
+
+### Exam Cell and Finance
+
+Select **Exam Cell** and open **Exams and hall tickets**. The workspace uses published offerings in the selected role's assigned departments. Create a draft or publish an exam, set eligibility in the roster, then issue the hall ticket for each eligible student. The Student Portal reads the same exam and ticket records. Rescheduling, cancellation and eligibility changes revoke stale tickets. Reissue generates a ticket with the current schedule; superseded ticket metadata and a digest are retained.
+
+In **Finance**, issue an invoice, filter past-due invoices, and send a Student inbox reminder. Students can submit an offline bank transfer proof through the existing fee flow, and Finance can verify it in **Payment review**. The original receipt records the settled payment. The invoice summary includes credits, recorded refunds, net paid and outstanding amounts.
+
+Finance can request a concession, discount, scholarship or offline refund. A different staff member in the Management workspace reviews the request. Approved credits apply to the invoice automatically. For refunds, Finance records the external transaction reference after the refund has taken place. A refund reduces net paid, so it can reopen an outstanding balance if the charge remains due. Reconciliation reports group payments and recorded refunds over the selected dates. The demo uses synthetic transactions.

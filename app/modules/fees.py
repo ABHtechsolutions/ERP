@@ -20,13 +20,13 @@ class SandboxOutcome(BaseModel):
 
 def summary(connection: Connection) -> dict:
     rows = connection.execute(text("""
-        SELECT i.id, i.reference, i.description, i.due_on, i.amount_paise,
-           COALESCE(SUM(p.amount_paise) FILTER (WHERE p.status = 'settled'), 0)::bigint AS paid_paise
-        FROM portal.fee_invoices i LEFT JOIN portal.fee_payments p
-           ON (p.institution_id,p.invoice_id) = (i.institution_id,i.id)
-        GROUP BY i.institution_id,i.id ORDER BY i.due_on,i.id
+        SELECT i.id,i.reference,i.description,i.due_on,
+           f.due_amount_paise AS amount_paise,f.net_paid_paise AS paid_paise,f.outstanding_paise,
+           f.face_paise,f.credits_paise,f.refunds_paise
+        FROM portal.fee_invoices i CROSS JOIN LATERAL portal.fee_position(i.institution_id,i.id) f
+        ORDER BY i.due_on,i.id
     """)).mappings()
-    invoices = [{**row, "outstanding_paise": row.amount_paise - row.paid_paise} for row in rows]
+    invoices = [dict(row) for row in rows]
     return {
         "invoices": invoices,
         "total_paise": sum(item["amount_paise"] for item in invoices),

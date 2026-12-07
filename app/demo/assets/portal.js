@@ -510,6 +510,8 @@ async function notificationsPage(offset = 0) {
         else if (item.kind === "support_response") await openTicket(item.record_id);
         else if (item.kind === "document_decision") await documentsPage(item.record_id);
         else if (item.kind === "payment_outcome") await feesPage(item.record_id);
+        else if (["fee_invoice_issued","fee_due","fee_adjusted","fee_refund_recorded"].includes(item.kind)) await feesPage();
+        else if (item.kind === "exam_changed" || item.kind === "hall_ticket_ready") await examsResultsPage(0, 0, true);
         else if (item.kind === "timetable_changed") await timetablePage();
         else if (item.kind === "course_published") await coursePage(item.record_id);
         else if (item.kind === "result_published") await resultPage(item.record_id);
@@ -532,6 +534,9 @@ async function notificationsPage(offset = 0) {
     const labels = {assignment_published: "New assignment published", assignment_feedback: "Assignment feedback released",
       attendance_published: "Attendance published", support_response: "Support ticket updated",
       document_decision: "Document decision available", payment_outcome: "Payment status updated",
+      fee_invoice_issued: "New fee invoice", fee_due: "Fee payment reminder",
+      fee_adjusted: "Fee adjustment applied", fee_refund_recorded: "Refund recorded",
+      exam_changed: "Exam schedule or eligibility updated", hall_ticket_ready: "Hall ticket available",
       timetable_changed: "Class timetable changed", course_published: "Course published", result_published: "Result published",
       announcement_published: "New announcement", leave_decision: "Leave request reviewed"};
     title.append(node("strong", labels[item.kind] ?? (item.assignment_id ? "Assignment submitted" : "Leave request submitted")),
@@ -1461,6 +1466,8 @@ async function feesPage(paymentId = null) {
     entry.append(node("h3", invoice.reference + " · " + invoice.description),
       node("p", "Due " + invoice.due_on + " · Amount " + rupees(invoice.amount_paise)
         + " · Paid " + rupees(invoice.paid_paise)));
+    if (invoice.credits_paise) entry.append(node("p", "Credits: " + rupees(invoice.credits_paise)));
+    if (invoice.refunds_paise) entry.append(node("p", "Refunds: " + rupees(invoice.refunds_paise)));
     if (invoice.outstanding_paise && !data.payments.some(item => item.reference === invoice.reference && item.status === "pending")) {
       if (data.sandbox_available) {
         const method = node("select");

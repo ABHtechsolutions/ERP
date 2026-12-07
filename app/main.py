@@ -18,7 +18,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import make_engine, set_identity
-from app.modules import academic_records, account_setup, admissions, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, notifications, quizzes, staff, staff_accounts, staff_operations, staff_workflows, student_documents, student_services, students, support
+from app.modules import academic_records, account_setup, admissions, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, notifications, quizzes, staff, staff_accounts, staff_exams, staff_finance, staff_operations, staff_workflows, student_documents, student_services, students, support
 
 bearer = HTTPBearer(auto_error=False)
 Bearer = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
@@ -1157,6 +1157,85 @@ def create_app(
             profile = students.read_profile(connection, who.institution, who.user_id)
             return private_pdf(fees.receipt(connection, payment_id, profile), f"receipt-{payment_id}.pdf")
 
+    @app.get("/api/v1/staff/finance/students")
+    def finance_students(credentials: Bearer, response: Response,
+                         term: Annotated[str, Query(min_length=1, max_length=180)]):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("finance",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.finance_students(:term)", {"term": term})
+
+    @app.get("/api/v1/staff/finance/invoices")
+    def finance_invoice_queue(credentials: Bearer, response: Response,
+                               term: Annotated[str, Query(max_length=180)] = "", overdue: bool = False):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("finance", "management"))
+            return staff_operations.rows(connection, "SELECT * FROM portal.finance_invoice_queue(:term,:overdue)",
+                                         {"term": term, "overdue": overdue})
+
+    @app.post("/api/v1/staff/finance/invoices", status_code=204)
+    def issue_finance_invoice(body: staff_finance.StaffInvoiceCreate, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("finance",))
+            staff_operations.run(connection, """
+                SELECT portal.issue_finance_invoice(:id,:student_id,:reference,:description,:due_on,:amount_paise)
+            """, body.model_dump())
+
+    @app.get("/api/v1/staff/finance/invoices/{invoice_id}/payments")
+    def finance_invoice_payments(invoice_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("finance", "management"))
+            return staff_operations.rows(connection, "SELECT * FROM portal.finance_invoice_payments(:invoice)",
+                                         {"invoice": invoice_id})
+
+    @app.put("/api/v1/staff/finance/invoices/{invoice_id}/reminder", status_code=204)
+    def send_invoice_reminder(invoice_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("finance",))
+            staff_operations.run(connection, "SELECT portal.send_fee_reminder(:id)", {"id": invoice_id})
+
+    @app.get("/api/v1/staff/finance/reconciliation")
+    def finance_reconciliation(from_on: date, through_on: date, credentials: Bearer, response: Response):
+        if not 0 <= (through_on - from_on).days <= 366:
+            raise HTTPException(422, "Choose a date range up to 367 days")
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("finance", "management"))
+            return staff_operations.rows(connection, "SELECT * FROM portal.finance_reconciliation(:start,:end)",
+                                         {"start": from_on, "end": through_on})
+
+    @app.get("/api/v1/staff/finance/adjustments")
+    def fee_adjustment_queue(credentials: Bearer, response: Response, invoice_id: UUID | None = None):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("finance", "management"))
+            return staff_operations.rows(connection, "SELECT * FROM portal.finance_adjustment_queue(:invoice)",
+                                         {"invoice": invoice_id})
+
+    @app.post("/api/v1/staff/finance/adjustments", status_code=204)
+    def request_fee_adjustment(body: staff_finance.FeeAdjustmentRequest, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("finance",))
+            staff_operations.run(connection, """
+              SELECT portal.request_fee_adjustment(:id,:invoice_id,:payment_id,:kind,:amount_paise,:reason)
+            """, body.model_dump())
+
+    @app.put("/api/v1/staff/finance/adjustments/{adjustment_id}/decision", status_code=204)
+    def review_fee_adjustment(adjustment_id: UUID, body: staff_finance.FeeAdjustmentDecision, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            staff_operations.run(connection, "SELECT portal.review_fee_adjustment(:id,:outcome,:reason)",
+                                 {"id": adjustment_id, **body.model_dump()})
+
+    @app.put("/api/v1/staff/finance/adjustments/{adjustment_id}/refund", status_code=204)
+    def record_fee_refund(adjustment_id: UUID, body: staff_finance.OfflineRefundReference, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("finance",))
+            staff_operations.run(connection, "SELECT portal.record_fee_refund(:id,:reference)",
+                                 {"id": adjustment_id, "reference": body.reference})
+
     @app.get("/api/v1/staff/fees/offline")
     def offline_payments(credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"
@@ -1292,11 +1371,60 @@ def create_app(
             service_access(connection, credentials, "attendance")
             student_services.correct_attendance(connection, session_id, student_id, body)
 
+    @app.get("/api/v1/staff/exam-cell/offerings")
+    def exam_cell_offerings(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("exam_cell",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.exam_cell_offerings()")
+
+    @app.get("/api/v1/staff/exam-cell/offerings/{offering_id}/exams")
+    def exam_cell_schedule(offering_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("exam_cell",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.exam_cell_schedule(:offering)",
+                                         {"offering": offering_id})
+
+    @app.put("/api/v1/staff/exam-cell/offerings/{offering_id}/exams/{exam_id}", status_code=204)
+    def exam_cell_save(offering_id: UUID, exam_id: UUID, body: staff_exams.StaffExamSchedule, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("exam_cell",))
+            staff_operations.run(connection, """
+                SELECT portal.save_exam_session(:exam,:offering,:title,:starts_at,:ends_at,:room,:status,:published)
+            """, {"exam": exam_id, "offering": offering_id, **body.model_dump()})
+
+    @app.get("/api/v1/staff/exam-cell/exams/{exam_id}/roster")
+    def exam_cell_roster(exam_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("exam_cell",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.exam_cell_roster(:exam)", {"exam": exam_id})
+
+    @app.put("/api/v1/staff/exam-cell/exams/{exam_id}/eligibility/{user_id}", status_code=204)
+    def exam_cell_eligibility(exam_id: UUID, user_id: UUID,
+                              body: staff_exams.ExamEligibilityDecision, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("exam_cell",))
+            staff_operations.run(connection, "SELECT portal.set_exam_eligibility(:exam,:user,:eligibility,:reason)",
+                                 {"exam": exam_id, "user": user_id, **body.model_dump()})
+
+    @app.put("/api/v1/staff/exam-cell/exams/{exam_id}/hall-tickets/{user_id}", status_code=204)
+    def exam_cell_issue(exam_id: UUID, user_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("exam_cell",))
+            staff_exams.issue_ticket(connection, exam_id, user_id)
+
+    def legacy_ticket_access(connection: Connection, credentials: HTTPAuthorizationCredentials | None) -> None:
+        service_access(connection, credentials, "exam")
+        if connection.scalar(text("SELECT EXISTS(SELECT 1 FROM portal.staff_profiles)")):
+            raise HTTPException(403, "Use the Exam Cell workspace for hall tickets")
+
     @app.get("/api/v1/staff/hall-tickets/eligible", response_model=list[student_services.TicketCandidate])
     def ticket_candidates(credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
-            service_access(connection, credentials, "exam")
+            legacy_ticket_access(connection, credentials)
             return student_services.ticket_queue(connection)
 
     @app.put("/api/v1/staff/exams/{exam_id}/hall-tickets/{user_id}", status_code=204)
@@ -1307,7 +1435,7 @@ def create_app(
 
         def issue():
             with engine.begin() as connection:
-                service_access(connection, credentials, "exam")
+                legacy_ticket_access(connection, credentials)
                 student_services.issue_ticket(connection, exam_id, user_id, document)
 
         await run_in_threadpool(issue)
