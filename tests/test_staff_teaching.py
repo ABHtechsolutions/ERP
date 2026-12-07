@@ -15,7 +15,7 @@ def test_curriculum_attendance_and_course_discussions():
     assert owner.url.database == "student_portal_test"
     password = secrets.token_urlsafe(24)
     campus = "teaching-" + secrets.token_hex(4)
-    seed(owner,password,((campus,"Teaching College",("Student One",)),))
+    seed(owner,password,((campus,"Teaching College",("Student One","Student Two")),))
     with owner.begin() as connection:
         offering, institution, dept = connection.execute(text("""
             SELECT o.id,i.id,c.department_id FROM portal.institutions i JOIN portal.course_offerings o ON o.institution_id=i.id
@@ -37,6 +37,13 @@ def test_curriculum_attendance_and_course_discussions():
               WHERE institution_id=:campus AND user_id=:faculty AND role='professor'
         """), {"offering":offering,"campus":institution,"faculty":faculty})
 
+        session_id = connection.scalar(text("""
+            INSERT INTO portal.class_sessions(institution_id,offering_id,reference,title,starts_at,ends_at,published)
+            VALUES(:campus,:offering,'BULK-TEST','Bulk attendance workshop',
+                   now()-interval '2 hours',now()-interval '1 hour',true)
+            RETURNING id
+        """), {"campus": institution, "offering": offering})
+
     with TestClient(create_app(os.environ["PORTAL_TEST_RUNTIME_URL"],secrets.token_urlsafe(48),
                                demo_enabled=True)) as client:
         def login(name,role=None):
@@ -57,6 +64,31 @@ def test_curriculum_attendance_and_course_discussions():
         outside=login("other","professor")
         student=login("CSE001")
         manager=login("manager","management")
+        dashboard_path = "/api/v1/staff/faculty-dashboard"
+        [view] = client.get(dashboard_path, headers=teacher).raise_for_status().json()
+        assert view["offering_id"] == str(offering) and view["enrolled"] == 2
+        assert view["attendance_due"] >= 1 and view["next_class"]
+        assert client.get(dashboard_path, headers=outside).json() == []
+        assert client.get(dashboard_path, headers=head).status_code == 403
+        draft = "/api/v1/staff/attendance-drafts"
+        roster = client.get(draft, headers=teacher, params={"session_id": session_id}).raise_for_status().json()[0]["roster"]
+        bulk = f"{draft}/{session_id}/bulk"
+        publish = f"{draft}/{session_id}/publish"
+        marks = [{"student_id": row["student_id"], "status": "present", "credit": "1"} for row in roster]
+        assert client.put(bulk, headers=outside, json={"marks": marks}).status_code == 404
+        assert client.put(bulk, headers=head, json={"marks": marks}).status_code == 403
+        assert client.put(bulk, headers=teacher, json={"marks": [marks[0], marks[0]]}).status_code == 422
+        rejected = [marks[0], {**marks[1], "student_id": str(uuid4())}]
+        assert client.put(bulk, headers=teacher, json={"marks": rejected}).status_code == 404
+        after = client.get(draft, headers=teacher, params={"session_id": session_id}).json()[0]["roster"]
+        assert all(row["status"] is None for row in after)
+        assert client.put(publish, headers=teacher).status_code == 422
+        assert client.put(bulk, headers=teacher, json={"marks": marks}).status_code == 204
+        history = "/api/v1/me/attendance/history"
+        assert client.get(history, headers=student, params={"session_id": session_id}).json() == []
+        assert client.put(publish, headers=teacher).status_code == 204
+        assert client.put(bulk, headers=teacher, json={"marks": marks}).status_code == 409
+        assert client.get(history, headers=student, params={"session_id": session_id}).json()[0]["status"] == "present"
         course=f"/api/v1/me/courses/{offering}"
         base="/api/v1/staff/curriculum"
         assert client.get(base,headers=outside).json()["offerings"]==[]

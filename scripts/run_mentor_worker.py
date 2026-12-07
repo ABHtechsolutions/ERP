@@ -6,10 +6,12 @@ import os
 import smtplib
 import ssl
 import tempfile
+import time
 from email.message import EmailMessage
 from pathlib import Path
 
 from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
 
 LOGGER = logging.getLogger(__name__)
 
@@ -88,7 +90,10 @@ def main():
     mode.add_argument("--synthetic-outbox", type=Path)
     mode.add_argument("--smtp", action="store_true")
     mode.add_argument("--risk-only", action="store_true")
+    parser.add_argument("--interval-seconds", type=int, help="Repeat at this interval instead of running once.")
     args = parser.parse_args()
+    if args.interval_seconds is not None and args.interval_seconds < 1:
+        parser.error("--interval-seconds must be positive")
     delivery = None
     if args.smtp:
         delivery = smtp_delivery()
@@ -96,7 +101,18 @@ def main():
         delivery = demo_delivery(args.synthetic_outbox)
     engine = create_engine(os.environ["PORTAL_MENTOR_WORKER_DATABASE_URL"])
     try:
-        print(f"Guardian messages delivered: {run(engine, delivery)}")
+        while True:
+            try:
+                delivered = run(engine, delivery)
+            except SQLAlchemyError:
+                if args.interval_seconds is None:
+                    raise
+                LOGGER.error("Mentor worker could not complete the database pass")
+            else:
+                print(f"Guardian messages delivered: {delivered}", flush=True)
+            if args.interval_seconds is None:
+                break
+            time.sleep(args.interval_seconds)
     finally:
         engine.dispose()
 

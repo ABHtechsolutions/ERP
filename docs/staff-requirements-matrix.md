@@ -51,9 +51,9 @@ These assessments are for the local Staff release. “Working” describes the v
 | S02 | Working | Active-role workspace, stale-token checks, and role revocation covered by the Staff integration tests. |
 | S03–S06 | Partial | Role scopes, invitations, and management decisions are implemented for current workflows. Management operational counts and pageable queues are verified; broader permissions and reports remain open. |
 | S07–S08 | Partial | Mentors can view academic profiles for assigned mentees, see attendance and overdue-work risk, and schedule private follow-ups. Management can configure the overdue-work threshold. Published result history, an auto-refreshing dashboard risk count and manual guardian follow-up records are available. The scheduled worker creates background Staff inbox alerts and processes authorized guardian email. Live SMTP and the recurring job require deployment configuration. |
-| S09 | Partial | Scoped staff assignments work. The full teaching dashboard remains open. |
+| S09 | Working | Assigned faculty see published courses, enrollment counts, upcoming classes, pending attendance, assignment reviews, and marks entry. |
 | S10 | Working | Staff submit syllabus, unit, lesson, media, and material edits. Independent authorized approval publishes the change through Student enrollment visibility. |
-| S11 | Partial | Published attendance corrections are scoped, recorded with before/after data, and reject stale writes. Bulk marking and configurable risk alerts remain open. |
+| S11 | Working | Class presets and per-student overrides save as atomic drafts. Complete rosters publish through the existing Student Portal workflow. Mentor risk notices and scoped published corrections are covered independently. |
 | S12–S13 | Working | Assignment and quiz authoring, publication, student submission, and review have integration coverage. |
 | S14 | Partial | Staff can review, reply, resolve, and reopen private course discussions within scope. Class analytics and performance alerts remain open. |
 | S15–S17 | Partial | Scoped faculty marks entry, independent review, Exam Cell finalization, and Management publication. Other HOD restrictions and institutional grading policy remain open. |

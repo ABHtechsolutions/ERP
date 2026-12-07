@@ -1420,6 +1420,13 @@ def create_app(
             service_access(connection, credentials, "leave")
             student_services.decide_leave(connection, request_id, body)
 
+    @app.get("/api/v1/staff/faculty-dashboard")
+    def faculty_dashboard(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("professor", "assistant_professor"))
+            return staff_operations.rows(connection, "SELECT * FROM portal.faculty_dashboard()")
+
     @app.get("/api/v1/staff/attendance-drafts")
     def attendance_drafts(credentials: Bearer, response: Response, session_id: UUID | None = None):
         response.headers["Cache-Control"] = "no-store"
@@ -1432,6 +1439,12 @@ def create_app(
         with engine.begin() as connection:
             teaching_access(connection, credentials)
             academic_records.write_attendance_draft(connection, session_id, student_id, body)
+
+    @app.put("/api/v1/staff/attendance-drafts/{session_id}/bulk", status_code=204)
+    def save_bulk_attendance_draft(session_id: UUID, body: academic_records.BulkAttendanceDraft, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("professor", "assistant_professor"))
+            academic_records.write_bulk_attendance_draft(connection, session_id, body)
 
     @app.put("/api/v1/staff/attendance-drafts/{session_id}/publish", status_code=204)
     def publish_attendance(session_id: UUID, credentials: Bearer):

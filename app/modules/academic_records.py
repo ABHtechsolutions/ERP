@@ -7,7 +7,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import Connection, text
 
 
@@ -228,6 +228,20 @@ class DraftMark(BaseModel):
     remarks: str = Field(default="", max_length=1000)
 
 
+class BulkDraftMark(DraftMark):
+    student_id: UUID
+
+
+class BulkAttendanceDraft(BaseModel):
+    marks: list[BulkDraftMark] = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def one_mark_per_student(self):
+        if len({mark.student_id for mark in self.marks}) != len(self.marks):
+            raise ValueError("Provide one mark per student.")
+        return self
+
+
 def attendance_drafts(connection: Connection, session_id: UUID | None) -> list[dict]:
     rows = connection.execute(text("SELECT * FROM portal.attendance_draft_queue(:id)"),
                               {"id": session_id}).mappings().all()
@@ -238,7 +252,7 @@ def attendance_drafts(connection: Connection, session_id: UUID | None) -> list[d
 
 def write_attendance_draft(connection: Connection, session_id: UUID, student_id: UUID | None = None,
                            mark: DraftMark | None = None) -> None:
-    values = mark.model_dump() if mark else dict(status=None, credit=None, remarks=None)
+    values = mark.model_dump(include={"status", "credit", "remarks"}) if mark else dict(status=None, credit=None, remarks=None)
     outcome = connection.scalar(text("""
         SELECT portal.mutate_attendance_draft(:session,:student,:status,:credit,:remarks,:publish)
     """), {"session": session_id, "student": student_id, "publish": mark is None, **values})
@@ -247,3 +261,9 @@ def write_attendance_draft(connection: Connection, session_id: UUID, student_id:
                   "closed": (409, "Attendance is published. Use the correction workflow."),
                   "invalid": (422, "Save an attendance mark for each enrolled student before publishing.")}
         raise HTTPException(*errors[outcome])
+
+
+def write_bulk_attendance_draft(connection: Connection, session_id: UUID, body: BulkAttendanceDraft) -> None:
+    # The existing mutation locks the session. Any rejected row rolls back the whole batch.
+    for mark in body.marks:
+        write_attendance_draft(connection, session_id, mark.student_id, mark)

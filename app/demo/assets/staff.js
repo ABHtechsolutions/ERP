@@ -26,9 +26,9 @@ async function api(path, method = "GET", body) {
   const response = await fetch("/api/v1/staff" + path, {
     method, headers, body: body ? JSON.stringify(body) : undefined,
   });
-  if (response.status === 204) return;
-  const data = await response.json();
+  const data = response.status === 204 ? null : await response.json();
   if (token !== access) throw new Error("The active workspace changed.");
+  if (response.status === 204) return;
   if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Please check your entries.");
   return data;
 }
@@ -142,6 +142,11 @@ function render(data) {
       }, 60000);
     }
     if (role === "user_admin") addTool("Staff accounts", "Invite staff and manage accounts", staffAccountsPanel);
+    if (["professor", "assistant_professor"].includes(role)) {
+      addTool("Faculty dashboard", "Assigned courses, upcoming classes, and teaching work", () => facultyDashboard(role));
+      addTool("Bulk attendance", "Mark and publish a class roster", attendanceDraftsPanel);
+      addTool("Assignment reviews", "Download submissions and provide grades or feedback", facultyReviewsPanel);
+    }
     if (["professor","assistant_professor","hod","academic_coordinator"].includes(role)) {
       addTool("Curriculum", "Author and review course content", () => curriculumPanel(role));
     }
@@ -503,11 +508,12 @@ const admissionsSteps = {
   applied: "documents_verified", documents_verified: "interviewed",
 };
 
-function choices(label, name, options) {
+function choices(label, name, options, selected = null) {
   const wrapper = element("label", label);
   const input = element("select");
   input.name = name;
   for (const [value, caption] of options) input.add(new Option(caption, value));
+  if (selected !== null) input.value = selected;
   wrapper.append(input);
   return wrapper;
 }
@@ -1499,4 +1505,152 @@ async function guardianAuthorizations() {
       await api(path + encodeURIComponent(student) + "/revoke", "POST", {reference});
       message.textContent = "Guardian authorization revoked.";
     }));
+}
+
+async function facultyDashboard(role) {
+  const [courses, reviews, marks] = await Promise.all([
+    api("/faculty-dashboard"), api("/assignment-reviews"), api("/marks"),
+  ]);
+  const waiting = reviews.filter(item => ["Submitted", "Under review"].includes(item.status)).length;
+  const marksDue = marks.filter(item => item.mark_state === "draft" && !item.published && !item.locked).length;
+  panel.replaceChildren(element("h3", "Faculty dashboard"),
+    element("p", marksDue + (marks.length === 350 ? " of the first 350 mark records need entry" : " mark records need entry")),
+    element("p", waiting + (reviews.length === 100 ? " in the latest 100 submissions need review" : " submissions need review")),
+    button("Assignment reviews", facultyReviewsPanel),
+    button("Bulk attendance", attendanceDraftsPanel),
+    button("Curriculum", () => curriculumPanel(role)),
+    button("Marks and results", () => marksPanel(role)),
+    button("Course discussions", discussionPanel));
+  if (!courses.length) panel.append(element("p", "No published courses are assigned to this role."));
+  for (const course of courses) {
+    const card = element("article");
+    card.append(element("h4", course.code + " · " + course.title),
+      element("p", course.term + " · " + course.enrolled + " enrolled"),
+      element("p", course.attendance_due + " class rosters awaiting publication"));
+    if (course.next_class) {
+      const next = course.next_class;
+      card.append(element("p", [next.title, new Date(next.starts_at).toLocaleString(), next.classroom]
+        .filter(Boolean).join(" · ")));
+    }
+    panel.append(card);
+  }
+}
+
+async function facultyReviewsPanel() {
+  const path = "/assignment-reviews";
+  const reviews = await api(path);
+  panel.replaceChildren(element("h3", "Assignment reviews"));
+  if (!reviews.length) panel.append(element("p", "No assignment submissions in your assigned courses."));
+  for (const review of reviews) {
+    const card = element("article");
+    const record = path + "/" + review.receipt_id;
+    const extension = review.filename.split(".").pop();
+    const filename = /^[a-z0-9]{1,8}$/i.test(extension) ? "submission." + extension : "submission";
+    card.append(element("h4", review.title + " · " + review.student),
+      element("p", review.status + (review.comment ? " · " + review.comment : "")),
+      button("Download submission", () => downloadStaffFile(record + "/file", filename)));
+    if (["Submitted", "Under review"].includes(review.status)) {
+      const decisions = ["Under review", "Resubmit"];
+      if (review.maximum_marks != null) decisions.splice(1, 0, "Graded");
+      card.append(form("Save review", [
+        choices("Decision", "state", decisions.map(value => [value, value]),
+          review.status === "Submitted" ? "Under review" : review.status),
+        fillField(review.maximum_marks == null ? "Score unavailable" : "Score (maximum " + review.maximum_marks + ")",
+          "score", review.score, "number", false),
+        fillField("Feedback", "feedback", review.feedback, "textarea", false),
+        fillField("Resubmission deadline", "deadline", "", "datetime-local", false),
+      ], async data => {
+        await api(record, "POST", {
+          state: data.state,
+          score: data.state === "Graded" && data.score !== "" ? Number(data.score) : null,
+          feedback: data.feedback,
+          resubmit_until: data.state === "Resubmit" && data.deadline ? new Date(data.deadline).toISOString() : null,
+        });
+        await facultyReviewsPanel();
+      }));
+    }
+    panel.append(card);
+  }
+}
+
+async function attendanceDraftsPanel() {
+  const sessions = await api("/attendance-drafts");
+  panel.replaceChildren(element("h3", "Bulk attendance"));
+  if (!sessions.length) panel.append(element("p", "No attendance drafts are due."));
+  for (const session of sessions) {
+    const card = element("article");
+    card.append(element("h4", session.course + " · " + session.title),
+      element("p", new Date(session.starts_at).toLocaleString()),
+      button("Open roster", () => attendanceRoster(session.id)));
+    panel.append(card);
+  }
+}
+
+const attendanceChoices = [["", "Choose status"], ["present", "Present"], ["absent", "Absent"],
+  ["late", "Late"], ["excused", "Excused"]];
+
+function markPayload(status, credit, remarks) {
+  return {status, credit: credit === "" ? null : credit, remarks};
+}
+
+async function attendanceRoster(id) {
+  const path = "/attendance-drafts/" + id;
+  const [session] = await api("/attendance-drafts?session_id=" + encodeURIComponent(id));
+  panel.replaceChildren(element("h3", session.title), element("p", session.course),
+    button("Back to attendance", attendanceDraftsPanel));
+  if (!session.roster.length) {
+    panel.append(element("p", "No students are enrolled in this class."));
+    return;
+  }
+  const controls = [];
+  const preset = choices("Class status", "preset", attendanceChoices);
+  panel.append(preset, button("Apply to first 500 unmarked students", () => {
+    const status = preset.querySelector("select").value;
+    if (!status) throw new Error("Choose a class status first.");
+    for (const row of controls.filter(item => !item.status.value).slice(0, 500)) {
+      row.status.value = status;
+      row.credit.value = status === "present" ? "1" : status === "absent" ? "0" : "";
+    }
+  }));
+  for (const student of session.roster) {
+    const row = element("article");
+    const status = choices("Status", "status", attendanceChoices, student.status || "");
+    const credit = fillField("Attendance credit (0–1)", "credit", student.credit, "number", false);
+    const remarks = fillField("Remarks", "remarks", student.remarks, "text", false);
+    const creditInput = credit.querySelector("input");
+    creditInput.min = "0";
+    creditInput.max = "1";
+    creditInput.step = "0.0001";
+    const statusInput = status.querySelector("select");
+    statusInput.addEventListener("change", () => {
+      creditInput.value = statusInput.value === "present" ? "1" : statusInput.value === "absent" ? "0" : "";
+    });
+    controls.push({student, status: statusInput, credit: creditInput, remarks: remarks.querySelector("input")});
+    row.append(element("h4", student.name), status, credit, remarks);
+    panel.append(row);
+  }
+  function pendingMarks() {
+    return controls.map(({student, status, credit, remarks}) => {
+      const value = markPayload(status.value, credit.value, remarks.value);
+      const prior = markPayload(student.status || "", student.credit == null ? "" : String(student.credit),
+        student.remarks || "");
+      if (value.status === prior.status && Number(value.credit ?? -1) === Number(prior.credit ?? -1) &&
+          value.remarks === prior.remarks) return null;
+      if (!value.status || !credit.checkValidity()) throw new Error("Check the status and attendance credit for " + student.name + ".");
+      return {student_id: student.student_id, ...value};
+    }).filter(Boolean);
+  }
+  panel.append(button("Save draft marks", async () => {
+    const marks = pendingMarks();
+    if (!marks.length) throw new Error("There are no changed marks to save.");
+    if (marks.length > 500) throw new Error("Save up to 500 changed marks per batch.");
+    await api(path + "/bulk", "PUT", {marks});
+    await attendanceRoster(id);
+    message.textContent = "Attendance draft saved.";
+  }), button("Publish saved roster", async () => {
+    if (pendingMarks().length) throw new Error("Save your draft changes before publishing.");
+    await api(path + "/publish", "PUT");
+    await attendanceDraftsPanel();
+    message.textContent = "Attendance published.";
+  }));
 }
