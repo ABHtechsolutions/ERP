@@ -1,2 +1,111 @@
-# abh-college-erp-backend
-College CRM, LMS, and ERP backend using FastAPI and PostgreSQL.
+# ABH Student Portal backend
+
+The first development slice runs in this Codex workspace. It provides institution-scoped login by email or roll number, JWT access, rotating refresh sessions, logout, and self-service student profile access. It uses PostgreSQL, FastAPI, SQLAlchemy Core and Alembic.
+
+Run `scripts/start_demo.sh` and open [the localhost Student Portal](http://localhost:8000/demo). The [demo guide](docs/DEMO_GUIDE.md) and [local credentials](docs/DEMO_CREDENTIALS.md) cover startup, the presentation and replay.
+
+See the [requirements matrix](docs/Requirements_Traceability_Matrix.csv), [PDF coverage checklist](docs/PDF_Coverage_Checklist.md), and [architecture, API and deployment handover](docs/Architecture_and_Handover.md).
+
+## Start locally
+
+Requires Python 3.12 or newer and a native PostgreSQL server with `psql`. On macOS, start your local server in Postgres.app. The examples use port 5432. If your server uses a different port, use it in the commands and in both database URLs.
+
+For a fresh Postgres.app server, run this from the project folder in Mac Terminal:
+
+```sh
+./scripts/start_demo.sh
+```
+
+The script connects to the local server on port 5432 as your macOS user, creates the project database and roles if needed, and writes `.env` after checking both connections. It then installs the Python dependencies, applies migrations, seeds the demo and checks the API. The first run needs internet access for missing Python packages. The script preserves passwords for existing database roles. Use manual setup if the project roles already have passwords or your server uses a custom port, socket path, or administrator.
+
+### Manual database setup
+
+Open a PostgreSQL session as your local database administrator. In Postgres.app, the local administrator is usually your macOS username.
+
+```sh
+psql -p 5432 -d postgres
+```
+
+Run these commands once for a fresh local setup. If the roles or database already exist, reuse their configuration.
+
+```sql
+CREATE ROLE portal_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+CREATE ROLE portal_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+\password portal_owner
+\password portal_app
+CREATE DATABASE student_portal OWNER portal_owner;
+\q
+```
+
+Use distinct passwords for the two roles. URL-encode any special characters when adding them to the connection URLs, or generate URL-safe passwords with `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`.
+
+For a fresh setup, create the local environment file and generate a signing secret.
+
+```sh
+(umask 077; set -C; cat .env.example > .env)
+python3 -c 'import secrets; print(secrets.token_urlsafe(48))'
+```
+
+Replace the password placeholders in `.env` with the passwords you configured and set `PORTAL_JWT_SECRET` to the generated value. If `.env` already exists, edit its database URLs to match your native server. Test both roles over TCP before running migrations.
+
+```sh
+psql -h 127.0.0.1 -p 5432 -U portal_owner -d student_portal -c 'SELECT current_user'
+psql -h 127.0.0.1 -p 5432 -U portal_app -d student_portal -c 'SELECT current_user'
+```
+
+To launch the demo, run `scripts/start_demo.sh`. To run the API with the basic development seed, use the following commands.
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[test]'
+alembic upgrade head
+python -m scripts.seed_students
+uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+Open [Swagger UI](http://127.0.0.1:8000/docs). The seed command prints fictional institution slugs, roll numbers, emails and a temporary password. Send one of those identities to the login endpoint, then put its access token into Swagger’s **Authorize** field.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/health` | Check database connectivity and that the API role is subject to row-level security. |
+| POST | `/api/v1/auth/login` | Accept `institution`, `identifier` and `password`. Identifier is the student’s email or roll number. |
+| POST | `/api/v1/auth/refresh` | Exchange `refresh_token` for a new token pair. |
+| POST | `/api/v1/auth/logout` | Revoke the current session. Requires a bearer access token. |
+| GET | `/api/v1/me/profile` | Read the authenticated student’s institutional profile. |
+| PATCH | `/api/v1/me/profile` | Change mobile, emergency contact or address. Omit fields to keep their values, or send null to clear them. |
+| GET | `/api/v1/me/dashboard` | Student and course progress, attendance, today's timetable, upcoming assignments and unread notification count. |
+| GET | `/api/v1/me/attendance`, `/api/v1/me/attendance/history` | Published attendance summary and paginated history. |
+| GET | `/api/v1/me/timetable`, `/api/v1/me/timetable/export` | Classes by inclusive date range and CSV or iCalendar downloads. |
+| GET, POST | `/api/v1/me/leave-requests` | List owned requests or submit dates, reason, a UUID `submission_key` and optional `proof` containing a PDF `filename` and base64 `data`. The PDF limit is 5 MiB. |
+| GET, PUT | `/api/v1/me/notifications`, `/api/v1/me/notifications/{id}/read`, `/api/v1/me/notifications/read-all` | Read the student's inbox and mark notifications as read. |
+| GET | `/api/v1/me/exams`, `/api/v1/me/results`, `/api/v1/me/results/{id}` | Published exam schedules, eligibility and term results. |
+| GET | `/api/v1/me/exams/{exam_id}/hall-ticket` | Download an issued PDF for the signed-in student's eligible, published exam. |
+
+Migration ownership and runtime access use distinct database roles. Student data has a tenant-scoped program foreign key. The signed session determines tenant and student context, which is applied locally to the transaction. PostgreSQL RLS restricts profile rows to the current student.
+
+### Assessment demo
+
+- Open **Assignments and quizzes** to filter assessments, save a draft with a file and optional comment, submit it, and read feedback. The sample assignment accepts PDF, DOCX and ZIP files up to 5 MB.
+- Sign in to `demo-north` as `demo-reviewer` with the existing local demo password to download submissions, mark them under review, grade them, or request resubmission with a deadline. Reviewers are scoped to their allocated course offering. Demo seeding creates only fictional reviewer accounts.
+- The sample quiz allows two ten-minute attempts. The server enforces the deadline and grades the submitted answers. Answer keys are never returned to students.
+
+## Integration tests
+
+Use a disposable database distinct from the seeded development database. Run `createdb` as your local PostgreSQL administrator. Substitute the same port and URL-encoded passwords as in `.env`. Run the Alembic and pytest commands inside the project's Python environment.
+
+```sh
+createdb -p 5432 -O portal_owner student_portal_test
+export PORTAL_TEST_OWNER_URL='postgresql+psycopg://portal_owner:REPLACE_OWNER_PASSWORD@127.0.0.1:5432/student_portal_test'
+export PORTAL_TEST_RUNTIME_URL='postgresql+psycopg://portal_app:REPLACE_APP_PASSWORD@127.0.0.1:5432/student_portal_test'
+PORTAL_MIGRATION_DATABASE_URL="$PORTAL_TEST_OWNER_URL" alembic upgrade head
+python -m pytest -q
+```
+
+Tests cover email and roll number sign-in, unauthorized requests, editable profile fields, refresh-token replay and logout, login throttling, row isolation between students and colleges, and database rejection of cross-institution program references. Test fixtures add synthetic records to the disposable database.
+
+## Current scope
+
+See [Student Portal Data Architecture V2.0](docs/Student_Portal_Data_Architecture_V2.0.md) for the broader architecture and the [demo guide](docs/DEMO_GUIDE.md) for verification, setup, and open decisions. The local portal includes conditional first-login setup, password recovery, profile preferences, course doubts, staff quiz authoring, assignment policies, leave decisions, attendance corrections, hall-ticket issuance, marksheets, transcripts and revaluation. It also includes sandbox fees and receipts, document review, certificate requests, support, announcements and the related dashboard widgets. Use the running server's `/docs` for the current API operations and schemas.
+
+The local recovery flow writes a code to `.demo/recovery/<challenge-id>.txt` for fictional accounts. Configure `PORTAL_RECOVERY_SMTP_HOST` and `PORTAL_RECOVERY_FROM` for delivery outside the demo. The optional `PORTAL_RECOVERY_SMTP_PORT` defaults to 465. The server verifies the implicit TLS connection. Optional SMTP login uses `PORTAL_RECOVERY_SMTP_USER` and `PORTAL_RECOVERY_SMTP_PASSWORD`. For live payments, the selected institution provider requires a production integration and reconciliation configuration. Keep demo flags and seed data out of deployment.

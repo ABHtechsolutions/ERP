@@ -1,0 +1,928 @@
+import os
+from contextlib import asynccontextmanager
+from datetime import date
+from hashlib import sha256
+from pathlib import Path
+from typing import Annotated, Literal
+from uuid import UUID
+
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.core.database import make_engine, set_identity
+from app.modules import academic_records, account_setup, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, notifications, quizzes, student_documents, student_services, students, support
+
+bearer = HTTPBearer(auto_error=False)
+Bearer = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
+
+
+class Dashboard(BaseModel):
+    student: students.StudentProfile
+    courses: list[learning.CourseSummary]
+    attendance: academic_records.AttendanceSummary
+    today: academic_records.Timetable
+    upcoming_assignments: list[assignments.UpcomingAssignment]
+    upcoming_quizzes: list[quizzes.Quiz]
+    unread_notifications: int
+    upcoming_exams: list[exams_results.Exam]
+    recent_results: list[exams_results.Result]
+    support_requests: list[dict]
+    announcements: list[dict]
+    fees_due_paise: int
+
+
+def private_pdf(pdf: bytes, filename: str) -> Response:
+    return Response(pdf, media_type="application/pdf", headers={
+        "Cache-Control": "no-store",
+        "Content-Disposition": f'attachment; filename="{filename}"',
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
+def create_app(
+    database_url: str | None = None, jwt_secret: str | None = None, *, demo_enabled: bool | None = None
+) -> FastAPI:
+    if database_url is None or jwt_secret is None:
+        load_dotenv()
+    secret = jwt_secret if jwt_secret is not None else os.environ["PORTAL_JWT_SECRET"]
+    if len(secret.encode()) < 32:
+        raise ValueError("PORTAL_JWT_SECRET must contain at least 32 bytes of high-entropy secret data")
+    engine = make_engine(database_url or os.environ["PORTAL_DATABASE_URL"])
+    if demo_enabled is None:
+        demo_enabled = (
+            os.environ.get("PORTAL_ENV") == "development"
+            and os.environ.get("PORTAL_DEMO_ENABLED") == "1"
+        )
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        try:
+            yield
+        finally:
+            engine.dispose()
+
+    app = FastAPI(title="ABH Student Portal API", version="0.1.0", lifespan=lifespan)
+    if demo_enabled:
+        demo_root = Path(__file__).with_name("demo")
+        app.mount("/demo/assets", StaticFiles(directory=demo_root / "assets"), name="demo_assets")
+
+        @app.get("/demo", include_in_schema=False)
+        def demo():
+            html = (demo_root / "index.html").read_text(encoding="utf-8")
+            for asset in ("portal.css", "portal.js"):
+                url = f"/demo/assets/{asset}"
+                digest = sha256((demo_root / "assets" / asset).read_bytes()).hexdigest()[:16]
+                html = html.replace(f'"{url}"', f'"{url}?v={digest}"')
+            return HTMLResponse(html, headers={
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+                "X-Content-Type-Options": "nosniff",
+            })
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_: Request, error: RequestValidationError):
+        details = [
+            {"loc": item["loc"], "msg": item["msg"], "type": item["type"]}
+            for item in error.errors()
+        ]
+        return JSONResponse(status_code=422, content={"detail": details})
+
+    def authenticated(connection: Connection, credentials: HTTPAuthorizationCredentials | None, *, allow_setup: bool = False) -> auth.Identity:
+        if credentials is None:
+            raise auth.unauthorized()
+        identity = auth.authenticate(connection, credentials.credentials, secret, demo_enabled)
+        set_identity(connection, identity.institution, identity.user_id)
+        if not allow_setup and account_setup.needs_setup(connection, identity.user_id):
+            raise HTTPException(403, "Change your temporary password to continue.")
+        return identity
+
+    @app.get("/health")
+    def health():
+        try:
+            with engine.connect() as connection:
+                enforced = connection.execute(text("""
+                    SELECT row_security_active('portal.students')
+                       AND row_security_active('portal.programs')
+                       AND row_security_active('portal.enrollments')
+                       AND row_security_active('portal.lesson_progress')
+                       AND row_security_active('portal.assignments')
+                       AND row_security_active('portal.assignment_submissions')
+                       AND row_security_active('portal.assignment_drafts')
+                       AND row_security_active('portal.assignment_reviews')
+                       AND row_security_active('portal.quiz_attempts')
+                       AND row_security_active('portal.academic_settings')
+                       AND row_security_active('portal.class_sessions')
+                       AND row_security_active('portal.attendance_marks')
+                       AND row_security_active('portal.leave_requests')
+                       AND row_security_active('portal.notifications')
+                       AND row_security_active('portal.exam_sessions')
+                       AND row_security_active('portal.hall_tickets')
+                       AND row_security_active('portal.term_results')
+                       AND EXISTS (
+                           SELECT 1 FROM pg_attribute
+                           WHERE attrelid = 'portal.assignment_submissions'::regclass
+                             AND attname = 'attempt_number' AND NOT attisdropped
+                       )
+                """)).scalar_one()
+        except SQLAlchemyError:
+            raise HTTPException(503, "Database unavailable") from None
+        if not enforced:
+            raise HTTPException(503, "Database access controls unavailable")
+        return {"status": "ok"}
+
+    @app.post("/api/v1/auth/login", response_model=auth.Tokens)
+    def login(body: auth.Login, request: Request, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        peer = request.client.host if request.client is not None else "unknown"
+        return auth.login(engine, body, peer, secret, demo_enabled)
+
+    @app.post("/api/v1/auth/refresh", response_model=auth.Tokens)
+    def refresh(body: auth.Refresh, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return auth.rotate(engine, body.refresh_token, secret, demo_enabled)
+
+    @app.post("/api/v1/auth/logout", status_code=204)
+    def logout(credentials: Bearer):
+        with engine.begin() as connection:
+            identity = authenticated(connection, credentials, allow_setup=True)
+            auth.revoke(connection, identity.session_id)
+        return Response(status_code=204)
+
+    @app.get("/api/v1/auth/setup")
+    def account_setup_status(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            who = authenticated(connection, credentials, allow_setup=True)
+            return {"must_change_password": account_setup.needs_setup(connection, who.user_id)}
+
+    @app.post("/api/v1/auth/recovery", status_code=202)
+    def begin_recovery(body: account_setup.RecoveryRequest, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return {"challenge": account_setup.begin(engine, body, secret, demo_enabled)}
+
+    @app.post("/api/v1/auth/recovery/reset", status_code=204)
+    def complete_recovery(body: account_setup.RecoveryReset):
+        account_setup.reset(engine, body, secret)
+
+    @app.put("/api/v1/auth/password", status_code=204)
+    def change_password(body: account_setup.PasswordChange, credentials: Bearer):
+        with engine.begin() as connection:
+            who = authenticated(connection, credentials, allow_setup=True)
+            account_setup.change(connection, who.user_id, body)
+
+    @app.get("/api/v1/me/profile", response_model=students.StudentProfile)
+    def profile(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            identity = authenticated(connection, credentials)
+            return students.read_profile(connection, identity.institution, identity.user_id)
+
+    @app.patch("/api/v1/me/profile", response_model=students.StudentProfile)
+    def update_profile(body: students.ProfileUpdate, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            identity = authenticated(connection, credentials)
+            return students.update_profile(connection, identity.institution, identity.user_id, body)
+
+    @app.get("/api/v1/me/dashboard", response_model=Dashboard)
+    def dashboard(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            identity = authenticated(connection, credentials)
+            return Dashboard(
+                student=students.read_profile(connection, identity.institution, identity.user_id),
+                courses=learning.courses(connection),
+                attendance=academic_records.attendance(connection),
+                today=academic_records.today_timetable(connection),
+                upcoming_assignments=assignments.upcoming(connection),
+                upcoming_quizzes=[quiz for quiz in quizzes.list_quizzes(connection)
+                                  if quiz.active_attempt or (quiz.can_start and quiz.score is None)][:5],
+                unread_notifications=notifications.unread_count(connection),
+                upcoming_exams=exams_results.exams(connection, 3, 0, upcoming=True),
+                recent_results=exams_results.results(connection, 3, 0),
+                support_requests=support.list_tickets(connection, identity.user_id, limit=3),
+                announcements=student_services.announcements(connection, limit=3),
+                fees_due_paise=fees.summary(connection)["outstanding_paise"],
+            )
+
+    @app.get("/api/v1/me/courses", response_model=list[learning.CourseSummary])
+    def courses(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return learning.courses(connection)
+
+    @app.get("/api/v1/me/courses/{offering_id}/grades")
+    def course_grades(offering_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            learning.require_course(connection, offering_id)
+            coursework = assignments.list_assignments(connection, offering_id=offering_id)
+            return {
+                "assignments": [{"id": item.id, "title": item.title, "status": item.status,
+                                 "score": item.score, "maximum_marks": item.maximum_marks,
+                                 "feedback": item.feedback} for item in coursework],
+                "quizzes": quizzes.list_quizzes(connection, offering_id=offering_id),
+            }
+
+    @app.get("/api/v1/me/courses/{offering_id}", response_model=learning.CourseDetail)
+    def course(offering_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return learning.course(connection, offering_id)
+
+    lesson_path = "/api/v1/me/courses/{offering_id}/lessons/{lesson_id}"
+
+    @app.get(lesson_path, response_model=learning.LessonDetail)
+    def lesson(offering_id: UUID, lesson_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return learning.lesson(connection, offering_id, lesson_id)
+
+    @app.put(lesson_path + "/completion", response_model=learning.LessonDetail)
+    def complete_lesson(offering_id: UUID, lesson_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return learning.complete(connection, offering_id, lesson_id)
+
+    @app.get(lesson_path + "/materials/{material_id}")
+    def download(offering_id: UUID, lesson_id: UUID, material_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            row = learning.material(connection, offering_id, lesson_id, material_id)
+            return PlainTextResponse(row.content, headers={
+                "Cache-Control": "no-store",
+                "Content-Disposition": f'attachment; filename="{row.filename}"',
+                "X-Content-Type-Options": "nosniff",
+            })
+
+    assignment_path = "/api/v1/me/assignments"
+
+    @app.get(assignment_path, response_model=list[assignments.Assignment])
+    def list_assignments(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return assignments.list_assignments(connection)
+
+    @app.get(assignment_path + "/{assignment_id}", response_model=assignments.AssignmentDetail)
+    def assignment_detail(assignment_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return assignments.detail(connection, assignment_id)
+
+    @app.put(
+        assignment_path + "/{assignment_id}/submission",
+        response_model=assignments.Receipt,
+        openapi_extra={"requestBody": {"required": True, "content": {
+            "application/pdf": {"schema": {"type": "string", "format": "binary"}},
+        }}},
+    )
+    async def submit_assignment(
+        assignment_id: UUID, request: Request, response: Response, credentials: Bearer,
+        filename: Annotated[str, Query(min_length=5, max_length=180)],
+    ):
+        if credentials is None:
+            raise auth.unauthorized()
+        data = await assignments.read_upload(request, filename)
+
+        def save():
+            with engine.begin() as connection:
+                identity = authenticated(connection, credentials)
+                receipt = assignments.submit(connection, assignment_id, identity.user_id, filename, data)
+                notifications.record(connection, identity.institution, identity.user_id, receipt.receipt_id,
+                                     assignment_id=assignment_id)
+                return receipt
+
+        response.headers["Cache-Control"] = "no-store"
+        return await run_in_threadpool(save)
+
+    @app.put(assignment_path + "/{assignment_id}/draft", response_model=assignments.Draft)
+    async def save_assignment_draft(assignment_id: UUID, request: Request, response: Response, credentials: Bearer):
+        if credentials is None:
+            raise auth.unauthorized()
+        body, data = await assignments.read_input(request)
+
+        def save():
+            with engine.begin() as connection:
+                identity = authenticated(connection, credentials)
+                return assignments.save_draft(connection, assignment_id, identity.user_id, body, data)
+
+        response.headers["Cache-Control"] = "no-store"
+        return await run_in_threadpool(save)
+
+    @app.post(assignment_path + "/{assignment_id}/submission", response_model=assignments.Receipt)
+    async def submit_assignment_with_comment(assignment_id: UUID, request: Request, response: Response, credentials: Bearer):
+        if credentials is None:
+            raise auth.unauthorized()
+        body, data = await assignments.read_input(request)
+        filename = body.attachment.filename if body.attachment else None
+
+        def save():
+            with engine.begin() as connection:
+                identity = authenticated(connection, credentials)
+                receipt = assignments.submit(connection, assignment_id, identity.user_id, filename, data, body.comment)
+                notifications.record(connection, identity.institution, identity.user_id, receipt.receipt_id,
+                                     assignment_id=assignment_id)
+                return receipt
+
+        response.headers["Cache-Control"] = "no-store"
+        return await run_in_threadpool(save)
+
+    review_path = "/api/v1/staff/assignment-reviews"
+
+    @app.get(review_path)
+    def assignment_review_queue(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return assignments.review_queue(connection)
+
+    @app.get(review_path + "/{receipt_id}/file", response_class=Response)
+    def assignment_review_file(receipt_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            entry = assignments.review_file(connection, receipt_id)
+        extension = entry.filename.rpartition(".")[2].lower()
+        return Response(entry.file_data, media_type="application/octet-stream", headers={
+            "Content-Disposition": f'attachment; filename="submission-{receipt_id}.{extension}"',
+            "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+        })
+
+    @app.post(review_path + "/{receipt_id}", status_code=204)
+    def record_assignment_review(receipt_id: UUID, body: assignments.ReviewInput, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            assignments.record_review(connection, receipt_id, body)
+
+    @app.get("/api/v1/staff/assessments")
+    def assessment_authoring_workspace(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            view = assessment_authoring.workspace(connection)
+            if not view["courses"]:
+                raise HTTPException(403, "An assigned course is required")
+            return view
+
+    @app.put("/api/v1/staff/quizzes/{quiz_id}", status_code=204)
+    def save_quiz(quiz_id: UUID, body: assessment_authoring.QuizDraft, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            assessment_authoring.save_quiz(connection, quiz_id, body)
+
+    @app.put("/api/v1/staff/quizzes/{quiz_id}/publish", status_code=204)
+    def publish_quiz(quiz_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            assessment_authoring.publish_quiz(connection, quiz_id)
+
+    @app.put("/api/v1/staff/assignments/{assignment_id}/draft", status_code=204)
+    def save_assignment(assignment_id: UUID, body: assessment_authoring.AssignmentDraft, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            assessment_authoring.assignment_command(connection, assignment_id, body)
+
+    @app.put("/api/v1/staff/assignments/{assignment_id}/publish", status_code=204)
+    def publish_assignment(assignment_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            assessment_authoring.assignment_command(connection, assignment_id)
+
+    @app.put("/api/v1/staff/assignments/{assignment_id}/policy", status_code=204)
+    def update_assignment_policy(assignment_id: UUID, body: assessment_authoring.AssignmentPolicy, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            assessment_authoring.set_policy(connection, assignment_id, body)
+
+    @app.get("/api/v1/me/quizzes", response_model=list[quizzes.Quiz])
+    def student_quizzes(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return quizzes.list_quizzes(connection)
+
+    @app.post("/api/v1/me/quizzes/{quiz_id}/attempts", response_model=quizzes.QuizAttempt)
+    def start_quiz_attempt(quiz_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return quizzes.start(connection, quiz_id)
+
+    @app.get("/api/v1/me/quiz-attempts/{attempt_id}", response_model=quizzes.QuizAttempt)
+    def read_quiz_attempt(attempt_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return quizzes.attempt_detail(connection, attempt_id)
+
+    @app.put("/api/v1/me/quiz-attempts/{attempt_id}", response_model=quizzes.QuizAttempt)
+    def submit_quiz_attempt(attempt_id: UUID, body: quizzes.QuizAnswers, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return quizzes.finish(connection, attempt_id, body)
+
+    @app.get("/api/v1/me/timetable", response_model=academic_records.Timetable)
+    def timetable(start: date, end: date, credentials: Bearer, response: Response):
+        academic_records.date_window(start, end)
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return academic_records.timetable(connection, start, end)
+
+    @app.get("/api/v1/me/timetable/export", response_class=Response, responses={
+        200: {"content": {"text/csv": {}, "text/calendar": {}}},
+    })
+    def export_timetable(start: date, end: date, credentials: Bearer, format: Literal["csv", "ics"] = "csv"):
+        academic_records.date_window(start, end)
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            schedule = academic_records.timetable(connection, start, end)
+        if format == "ics":
+            data, media_type = academic_records.timetable_icalendar(schedule), "text/calendar"
+        else:
+            data, media_type = academic_records.timetable_csv(schedule), "text/csv"
+        return Response(data, media_type=media_type, headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": f'attachment; filename="timetable.{format}"',
+            "X-Content-Type-Options": "nosniff",
+        })
+
+    @app.get("/api/v1/me/timetable/{session_id}", response_model=academic_records.ClassSession)
+    def class_detail(session_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return academic_records.class_detail(connection, session_id)
+
+    @app.get("/api/v1/me/attendance", response_model=academic_records.AttendanceSummary)
+    def attendance(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return academic_records.attendance(connection)
+
+    @app.get("/api/v1/me/attendance/history", response_model=list[academic_records.AttendanceEntry])
+    def attendance_history(
+        credentials: Bearer, response: Response,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+        offset: Annotated[int, Query(ge=0, le=100000)] = 0,
+        session_id: UUID | None = None,
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return academic_records.attendance_history(connection, limit, offset, session_id)
+
+    @app.get("/api/v1/me/leave-requests", response_model=list[leave_requests.LeaveRequest])
+    def list_leave_requests(
+        credentials: Bearer, response: Response,
+        limit: Annotated[int, Query(ge=1, le=100)] = 25,
+        offset: Annotated[int, Query(ge=0, le=100000)] = 0,
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return leave_requests.list_requests(connection, limit, offset)
+
+    @app.get("/api/v1/me/leave-requests/{request_id}", response_model=leave_requests.LeaveRequest)
+    def leave_request_detail(request_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return leave_requests.detail(connection, request_id)
+
+    @app.post("/api/v1/me/leave-requests", response_model=leave_requests.LeaveRequest, status_code=201,
+              openapi_extra={"requestBody": {"required": True, "content": {"application/json": {}}}})
+    async def submit_leave_request(request: Request, credentials: Bearer, response: Response):
+        if credentials is None:
+            raise auth.unauthorized()
+        submission, proof = await leave_requests.read_submission(request)
+
+        def save():
+            with engine.begin() as connection:
+                identity = authenticated(connection, credentials)
+                saved = leave_requests.submit(connection, identity.institution, identity.user_id, submission, proof)
+                notifications.record(connection, identity.institution, identity.user_id, saved.id, leave_request_id=saved.id)
+                return saved
+
+        response.headers["Cache-Control"] = "no-store"
+        return await run_in_threadpool(save)
+
+    @app.get("/api/v1/me/notifications", response_model=list[notifications.Notification])
+    def student_notifications(
+        credentials: Bearer, response: Response,
+        limit: Annotated[int, Query(ge=1, le=100)] = 25,
+        offset: Annotated[int, Query(ge=0, le=100000)] = 0,
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return notifications.inbox(connection, limit, offset)
+
+    @app.put("/api/v1/me/notifications/read-all", status_code=204)
+    def read_all_notifications(credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            notifications.mark_all_read(connection)
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+    @app.put("/api/v1/me/notifications/{notification_id}/read", status_code=204)
+    def read_notification(notification_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            notifications.mark_read(connection, notification_id)
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+    def service_access(connection: Connection, credentials: Bearer, permission: str) -> None:
+        authenticated(connection, credentials)
+        if permission not in student_services.permissions(connection):
+            raise HTTPException(403, "Staff permission required")
+
+    @app.get("/api/v1/me/support")
+    def student_support(credentials: Bearer, response: Response, assigned: bool = False):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            identity = authenticated(connection, credentials)
+            return support.list_tickets(connection, identity.user_id, staff=assigned)
+
+    @app.post("/api/v1/me/support")
+    async def create_support_ticket(request: Request, credentials: Bearer, response: Response):
+        if credentials is None:
+            raise auth.unauthorized()
+        body, data = await support.read_submission(request)
+
+        def save():
+            with engine.begin() as connection:
+                authenticated(connection, credentials)
+                return support.submit(connection, body, data)
+
+        response.headers["Cache-Control"] = "no-store"
+        return await run_in_threadpool(save)
+
+    @app.get("/api/v1/me/support/{ticket_id}")
+    def ticket_detail(ticket_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return support.detail(connection, ticket_id)
+
+    @app.get("/api/v1/me/support/{ticket_id}/attachment", response_class=Response)
+    def ticket_attachment(ticket_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            item = support.attachment(connection, ticket_id)
+        extension = item.filename.rsplit(".", 1)[-1].lower()
+        return Response(item.attachment, media_type="application/octet-stream", headers={
+            "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": f'attachment; filename="attachment-{ticket_id}.{extension}"',
+        })
+
+    @app.post("/api/v1/me/support/{ticket_id}/actions")
+    def ticket_action(ticket_id: UUID, body: support.TicketAction, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return support.apply_action(connection, ticket_id, body)
+
+    @app.get("/api/v1/me/announcements")
+    def student_announcements(credentials: Bearer, response: Response, announcement_id: UUID | None = None):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return student_services.announcements(connection, announcement_id=announcement_id)
+
+    @app.get("/api/v1/staff/announcements")
+    def staff_announcement_queue(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            if not ({"announcements", "management"} & set(student_services.permissions(connection))):
+                raise HTTPException(403, "Staff permission required")
+            return student_services.staff_announcements(connection)
+
+    @app.post("/api/v1/staff/announcements", status_code=204)
+    def create_announcement(body: student_services.AnnouncementInput, credentials: Bearer):
+        with engine.begin() as connection:
+            service_access(connection, credentials, "announcements")
+            student_services.author_announcement(connection, body)
+
+    @app.put("/api/v1/staff/announcements/{announcement_id}/decision", status_code=204)
+    def decide_announcement(announcement_id: UUID, body: student_services.RevaluationDecision, credentials: Bearer):
+        with engine.begin() as connection:
+            service_access(connection, credentials, "management")
+            student_services.decide_announcement(connection, announcement_id, body)
+
+    @app.get("/api/v1/me/fees")
+    def fee_overview(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return {**fees.overview(connection), "sandbox_available": demo_enabled}
+
+    @app.get("/api/v1/me/fees/structure", response_class=Response)
+    def download_fee_structure(credentials: Bearer):
+        with engine.begin() as connection:
+            who = authenticated(connection, credentials)
+            profile = students.read_profile(connection, who.institution, who.user_id)
+            return private_pdf(fees.fee_structure(connection, profile), "fee-structure.pdf")
+
+    @app.put("/api/v1/me/fees/invoices/{invoice_id}/payments/{payment_id}", status_code=204)
+    async def start_fee_payment(invoice_id: UUID, payment_id: UUID, request: Request, credentials: Bearer,
+                                method: Literal["upi", "card", "net_banking", "bank_transfer"]):
+        if credentials is None:
+            raise auth.unauthorized()
+        proof = None
+        if method == "bank_transfer":
+            proof = bytes(await assignments.read_upload(request, "transfer-proof.pdf"))
+        elif not demo_enabled:
+            raise HTTPException(409, "Online payments are unavailable")
+
+        def save():
+            with engine.begin() as connection:
+                authenticated(connection, credentials)
+                fees.start(connection, invoice_id, payment_id, method, proof)
+
+        await run_in_threadpool(save)
+
+    @app.put("/api/v1/me/fees/sandbox/{payment_id}", status_code=204)
+    def simulate_fee_payment(payment_id: UUID, body: fees.SandboxOutcome, credentials: Bearer):
+        if not demo_enabled:
+            raise HTTPException(404, "Sandbox payment not available")
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            fees.settle(connection, payment_id, body.settled, sandbox=True, note="Local sandbox verification")
+
+    @app.get("/api/v1/me/fees/receipts/{payment_id}", response_class=Response)
+    def download_fee_receipt(payment_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            who = authenticated(connection, credentials)
+            profile = students.read_profile(connection, who.institution, who.user_id)
+            return private_pdf(fees.receipt(connection, payment_id, profile), f"receipt-{payment_id}.pdf")
+
+    @app.get("/api/v1/staff/fees/offline")
+    def offline_payments(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            service_access(connection, credentials, "finance")
+            return fees.offline_queue(connection)
+
+    @app.get("/api/v1/staff/fees/offline/{payment_id}/proof", response_class=Response)
+    def offline_payment_proof(payment_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            service_access(connection, credentials, "finance")
+            return private_pdf(fees.offline_proof(connection, payment_id), f"transfer-proof-{payment_id}.pdf")
+
+    @app.put("/api/v1/staff/fees/offline/{payment_id}/decision", status_code=204)
+    def reconcile_offline_payment(payment_id: UUID, body: fees.OfflineDecision, credentials: Bearer):
+        with engine.begin() as connection:
+            service_access(connection, credentials, "finance")
+            fees.settle(connection, payment_id, body.settled, sandbox=False, note=body.note)
+
+    @app.get("/api/v1/me/documents")
+    def my_documents(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return student_documents.listing(connection)
+
+    @app.put("/api/v1/me/documents/{document_id}", status_code=204)
+    async def submit_student_document(document_id: UUID, kind: student_documents.DocumentKind,
+                                      request: Request, credentials: Bearer):
+        if credentials is None:
+            raise auth.unauthorized()
+        body, data = await assignments.read_input(request)
+        note = student_documents.validate_submission(body, data)
+
+        def save():
+            with engine.begin() as connection:
+                who = authenticated(connection, credentials)
+                student_documents.submit(connection, who.institution, who.user_id, document_id, kind, note, data)
+
+        await run_in_threadpool(save)
+
+    @app.get("/api/v1/me/documents/{document_id}/download", response_class=Response)
+    def download_student_document(document_id: UUID, credentials: Bearer, issued: bool = False):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return private_pdf(student_documents.download(connection, document_id, issued), f"document-{document_id}.pdf")
+
+    @app.get("/api/v1/staff/documents")
+    def staff_documents(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            service_access(connection, credentials, "documents")
+            return student_documents.review_queue(connection)
+
+    @app.get("/api/v1/staff/documents/{document_id}/attachment", response_class=Response)
+    def staff_document_attachment(document_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            service_access(connection, credentials, "documents")
+            return private_pdf(student_documents.review_file(connection, document_id), f"proof-{document_id}.pdf")
+
+    @app.put("/api/v1/staff/documents/{document_id}/decision", status_code=204)
+    async def decide_document(document_id: UUID, decision: student_documents.Decision, request: Request, credentials: Bearer):
+        if credentials is None:
+            raise auth.unauthorized()
+        body, data = await assignments.read_input(request)
+        note = student_documents.validate_submission(body, data)
+
+        def save():
+            with engine.begin() as connection:
+                service_access(connection, credentials, "documents")
+                student_documents.decide(connection, document_id, decision, note, data)
+
+        await run_in_threadpool(save)
+
+    @app.get("/api/v1/staff/student-services", response_model=list[str])
+    def student_service_permissions(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return student_services.permissions(connection)
+
+    @app.get("/api/v1/staff/leave-requests", response_model=list[student_services.LeaveReview])
+    def leave_review_queue(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            service_access(connection, credentials, "leave")
+            return student_services.leave_queue(connection)
+
+    @app.get("/api/v1/staff/leave-requests/{request_id}/proof", response_class=Response)
+    def leave_review_proof(request_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            service_access(connection, credentials, "leave")
+            return private_pdf(student_services.leave_proof(connection, request_id), f"leave-proof-{request_id}.pdf")
+
+    @app.put("/api/v1/staff/leave-requests/{request_id}/decision", status_code=204)
+    def review_leave(request_id: UUID, body: student_services.LeaveDecision, credentials: Bearer):
+        with engine.begin() as connection:
+            service_access(connection, credentials, "leave")
+            student_services.decide_leave(connection, request_id, body)
+
+    @app.get("/api/v1/staff/attendance-drafts")
+    def attendance_drafts(credentials: Bearer, response: Response, session_id: UUID | None = None):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return academic_records.attendance_drafts(connection, session_id)
+
+    @app.put("/api/v1/staff/attendance-drafts/{session_id}/marks/{student_id}", status_code=204)
+    def save_attendance_draft(session_id: UUID, student_id: UUID, body: academic_records.DraftMark, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            academic_records.write_attendance_draft(connection, session_id, student_id, body)
+
+    @app.put("/api/v1/staff/attendance-drafts/{session_id}/publish", status_code=204)
+    def publish_attendance(session_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            academic_records.write_attendance_draft(connection, session_id)
+
+    @app.get("/api/v1/staff/attendance")
+    def attendance_review_queue(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            service_access(connection, credentials, "attendance")
+            return student_services.attendance_review_queue(connection)
+
+    @app.put("/api/v1/staff/attendance/{session_id}/{student_id}", status_code=204)
+    def correct_attendance(session_id: UUID, student_id: UUID,
+                           body: student_services.AttendanceCorrection, credentials: Bearer):
+        with engine.begin() as connection:
+            service_access(connection, credentials, "attendance")
+            student_services.correct_attendance(connection, session_id, student_id, body)
+
+    @app.get("/api/v1/staff/hall-tickets/eligible", response_model=list[student_services.TicketCandidate])
+    def ticket_candidates(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            service_access(connection, credentials, "exam")
+            return student_services.ticket_queue(connection)
+
+    @app.put("/api/v1/staff/exams/{exam_id}/hall-tickets/{user_id}", status_code=204)
+    async def issue_hall_ticket(exam_id: UUID, user_id: UUID, request: Request, credentials: Bearer):
+        if credentials is None:
+            raise auth.unauthorized()
+        document = await assignments.read_upload(request, "hall-ticket.pdf")
+
+        def issue():
+            with engine.begin() as connection:
+                service_access(connection, credentials, "exam")
+                student_services.issue_ticket(connection, exam_id, user_id, document)
+
+        await run_in_threadpool(issue)
+
+    @app.get("/api/v1/me/exams", response_model=list[exams_results.Exam])
+    def student_exams(
+        credentials: Bearer, response: Response,
+        limit: Annotated[int, Query(ge=1, le=100)] = 25,
+        offset: Annotated[int, Query(ge=0, le=100000)] = 0,
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return exams_results.exams(connection, limit, offset)
+
+    @app.get(
+        "/api/v1/me/exams/{exam_id}/hall-ticket",
+        response_class=Response,
+        responses={200: {"content": {"application/pdf": {}}}, 404: {"description": "Hall ticket not available"}},
+    )
+    def download_hall_ticket(exam_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            pdf = exams_results.hall_ticket(connection, exam_id)
+        return Response(pdf, media_type="application/pdf", headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": f'attachment; filename="hall-ticket-{exam_id}.pdf"',
+            "X-Content-Type-Options": "nosniff",
+        })
+
+    @app.get("/api/v1/me/results", response_model=list[exams_results.Result])
+    def student_results(
+        credentials: Bearer, response: Response,
+        limit: Annotated[int, Query(ge=1, le=100)] = 25,
+        offset: Annotated[int, Query(ge=0, le=100000)] = 0,
+    ):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return exams_results.results(connection, limit, offset)
+
+    @app.get("/api/v1/me/results/transcript", response_class=Response,
+             responses={200: {"content": {"application/pdf": {}}}})
+    def student_transcript(credentials: Bearer):
+        with engine.begin() as connection:
+            identity = authenticated(connection, credentials)
+            profile = students.read_profile(connection, identity.institution, identity.user_id)
+            results = exams_results.transcript_results(connection)
+        return private_pdf(exams_results.result_pdf(profile, results, transcript=True), "transcript.pdf")
+
+    @app.get("/api/v1/me/results/{result_id}/marksheet", response_class=Response,
+             responses={200: {"content": {"application/pdf": {}}}})
+    def student_marksheet(result_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            identity = authenticated(connection, credentials)
+            result = exams_results.result_detail(connection, result_id)
+            profile = students.read_profile(connection, identity.institution, identity.user_id)
+        return private_pdf(exams_results.result_pdf(profile, [result], transcript=False), f"marksheet-{result_id}.pdf")
+
+    @app.get("/api/v1/me/results/{result_id}/revaluations")
+    def result_revaluations(result_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            exams_results.result_detail(connection, result_id)
+            return student_services.revaluations(connection, result_id)
+
+    @app.post("/api/v1/me/results/{result_id}/revaluations")
+    def request_revaluation(result_id: UUID, body: student_services.RevaluationRequest, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return student_services.request_revaluation(connection, result_id, body)
+
+    @app.get("/api/v1/staff/revaluations")
+    def staff_revaluations(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            if not ({"revaluation", "management"} & set(student_services.permissions(connection))):
+                raise HTTPException(403, "Staff permission required")
+            return student_services.revaluation_queue(connection)
+
+    @app.put("/api/v1/staff/revaluations/{request_id}/proposal", status_code=204)
+    def revaluation_proposal(request_id: UUID, body: student_services.RevaluationProposal, credentials: Bearer):
+        with engine.begin() as connection:
+            service_access(connection, credentials, "revaluation")
+            student_services.propose_revaluation(connection, request_id, body)
+
+    @app.put("/api/v1/staff/revaluations/{request_id}/decision", status_code=204)
+    def revaluation_decision(request_id: UUID, body: student_services.RevaluationDecision, credentials: Bearer):
+        with engine.begin() as connection:
+            service_access(connection, credentials, "management")
+            student_services.decide_revaluation(connection, request_id, body)
+
+    @app.get("/api/v1/me/results/{result_id}", response_model=exams_results.ResultDetail)
+    def student_result_detail(result_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return exams_results.result_detail(connection, result_id)
+
+    return app

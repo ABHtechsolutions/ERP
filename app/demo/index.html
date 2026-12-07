@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ABH College Ultimate Portal</title>
+  <link rel="stylesheet" href="/demo/assets/portal.css">
+  <script src="/demo/assets/portal.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" aria-label="Portal navigation">
+      <div class="brand"><span class="mark" aria-hidden="true">ABH</span><div><strong>College Ultimate Portal</strong><small>ABH Tech Solutions</small></div></div>
+      <div id="navigation" hidden>
+        <p class="nav-label">Student workspace</p>
+        <nav>
+          <button type="button" data-view="dashboard" aria-current="page">Dashboard</button>
+          <button type="button" data-view="courses">My courses</button>
+          <button type="button" data-view="assignments">Assignments</button>
+          <button type="button" data-view="attendance">Attendance</button>
+          <button type="button" data-view="timetable">Timetable</button>
+          <button type="button" data-view="results">Exams &amp; results</button>
+          <button type="button" data-view="leave">Leave requests</button>
+          <button type="button" data-view="notifications">Notifications</button>
+          <button type="button" data-view="support">Support</button>
+          <button type="button" data-view="fees">Fees</button>
+          <button type="button" data-view="documents">Documents</button>
+          <button type="button" data-view="profile">Profile</button>
+          <button type="button" data-view="roadmap">Module status</button>
+        </nav>
+      </div>
+      <div id="staff-navigation" hidden>
+        <p class="nav-label">Teacher workspace</p>
+        <nav aria-label="Teacher navigation">
+          <button type="button" data-staff-view="teacher">Dashboard</button>
+          <button type="button" data-staff-view="teacher-courses">My courses</button>
+          <button type="button" data-staff-view="teacher-assessments">Assessments</button>
+          <button type="button" data-staff-view="assignment-review">Assignment review</button>
+          <button type="button" data-staff-view="teacher-attendance">Attendance</button>
+          <button type="button" data-staff-view="teacher-doubts">Course doubts</button>
+          <button type="button" data-staff-view="student-services" hidden>Student services</button>
+        </nav>
+      </div>
+    </aside>
+    <div class="page">
+      <header class="topbar"><span id="college">ABH Tech Solutions</span><span class="badge">Local demo · Fictional data</span><button type="button" class="quiet" id="logout" hidden>Sign out</button></header>
+      <main id="main" class="content">
+        <p id="feedback" class="message" role="status" aria-live="polite" hidden></p>
+        <section id="login-screen" class="login">
+          <div class="login-story"><div class="brand"><span class="mark">ABH</span><strong>ABH Tech Solutions</strong></div><h1>Your campus, in one place.</h1><p>Sign in with your college account to open your workspace.</p></div>
+          <form id="login" class="card login-form">
+            <p class="eyebrow">College portal sign-in</p>
+            <h2>Welcome to your portal</h2>
+            <label>Institution <input name="institution" required maxlength="64" placeholder="demo-north" spellcheck="false"></label>
+            <label>Email or roll number <input name="identifier" required maxlength="254" autocomplete="username"></label>
+            <label>Password <input name="password" type="password" required maxlength="256" autocomplete="current-password"></label>
+            <button type="submit" class="primary">Sign in</button>
+            <button id="recover-password" type="button" class="quiet">Forgot password?</button>
+          </form>
+        </section>
+        <section id="view" aria-live="polite" hidden></section>
+      </main>
+    </div>
+  </div>
+  <nav id="mobile-navigation" class="mobile-navigation" aria-label="Student shortcuts" hidden>
+    <button type="button" data-view="dashboard" aria-current="page">Home</button>
+    <button type="button" data-view="courses">Courses</button>
+    <button type="button" data-view="assignments">Assignments</button>
+    <button type="button" data-view="leave">Leave</button>
+    <button type="button" data-view="profile">Profile</button>
+  </nav>
+  <dialog id="detail" aria-labelledby="dialog-title">
+    <form method="dialog"><button type="submit" class="quiet">Close</button></form>
+    <h2 id="dialog-title">About this milestone</h2>
+    <p>Courses, assignments, and profiles use the local API and PostgreSQL.</p>
+  </dialog>
+</body>
+</html>
