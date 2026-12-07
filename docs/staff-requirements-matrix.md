@@ -49,11 +49,13 @@ These assessments are for the local Staff release. “Working” describes the v
 |---|---|---|
 | S01 | Partial | Local Staff email/ID sign-in and role sessions. Staff recovery and MFA/SSO remain open. |
 | S02 | Working | Active-role workspace, stale-token checks, and role revocation covered by the Staff integration tests. |
-| S03–S06 | Partial | Role scopes, invitations, and management decisions are implemented for current workflows. Broader permissions, reporting, and dashboard drill-downs remain open. |
+| S03–S06 | Partial | Role scopes, invitations, and management decisions are implemented for current workflows. Management operational counts and pageable queues are verified; broader permissions and reports remain open. |
 | S07–S08 | Partial | Assigned mentees, attendance summaries, and private follow-ups are available. Student 360, risk policy, and guardian communication remain open. |
-| S09–S11 | Partial | Course and attendance operations reuse published offerings and scoped assignments. Full curriculum authoring, teaching dashboard, and attendance correction remain open. |
+| S09 | Partial | Scoped staff assignments work. The full teaching dashboard remains open. |
+| S10 | Working | Staff submit syllabus, unit, lesson, media, and material edits. Independent authorized approval publishes the change through Student enrollment visibility. |
+| S11 | Partial | Published attendance corrections are scoped, recorded with before/after data, and reject stale writes. Bulk marking and configurable risk alerts remain open. |
 | S12–S13 | Working | Assignment and quiz authoring, publication, student submission, and review have integration coverage. |
-| S14 | Partial | Existing course notices and student discussion flows. Staff moderation and analytics remain open. |
+| S14 | Partial | Staff can review, reply, resolve, and reopen private course discussions within scope. Class analytics and performance alerts remain open. |
 | S15–S17 | Partial | Scoped faculty marks entry, independent review, Exam Cell finalization, and Management publication. Other HOD restrictions and institutional grading policy remain open. |
 | S18 | Working | Department-scoped exams, eligibility, ticket issuance, revocation, and protected download. |
 | S19–S21 | Partial | Staff workspaces and assigned admissions pipeline. Public inquiry, applicant updates, and interview scheduling remain open. |

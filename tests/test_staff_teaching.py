@@ -1,0 +1,136 @@
+import os
+import secrets
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+
+from app.main import create_app
+from scripts.seed_demo import seed
+from scripts.seed_staff_demo import add_staff
+
+
+def test_curriculum_attendance_and_course_discussions():
+    owner = create_engine(os.environ["PORTAL_TEST_OWNER_URL"])
+    assert owner.url.database == "student_portal_test"
+    password = secrets.token_urlsafe(24)
+    campus = "teaching-" + secrets.token_hex(4)
+    seed(owner,password,((campus,"Teaching College",("Student One",)),))
+    with owner.begin() as connection:
+        offering, institution, dept = connection.execute(text("""
+            SELECT o.id,i.id,c.department_id FROM portal.institutions i JOIN portal.course_offerings o ON o.institution_id=i.id
+            JOIN portal.courses c ON (c.institution_id,c.id)=(o.institution_id,o.course_id)
+            WHERE i.slug=:campus AND o.published ORDER BY c.code LIMIT 1
+        """), {"campus":campus}).one()
+        reviewer = add_staff(connection,institution,"head","Head",password,("hod",))
+        faculty = add_staff(connection,institution,"teacher","Teacher",password,("professor","hod"))
+        add_staff(connection,institution,"other","Other Teacher",password,("professor",))
+        add_staff(connection,institution,"manager","Manager",password,("management",))
+        connection.execute(text("""
+            INSERT INTO portal.staff_department_scope
+              SELECT institution_id,user_id,id,:dept FROM portal.staff_role_bindings
+              WHERE institution_id=:campus AND user_id IN (:reviewer,:faculty) AND role='hod'
+        """), {"dept":dept,"campus":institution,"reviewer":reviewer,"faculty":faculty})
+        connection.execute(text("""
+            INSERT INTO portal.staff_offering_scope
+              SELECT institution_id,user_id,id,:offering FROM portal.staff_role_bindings
+              WHERE institution_id=:campus AND user_id=:faculty AND role='professor'
+        """), {"offering":offering,"campus":institution,"faculty":faculty})
+
+    with TestClient(create_app(os.environ["PORTAL_TEST_RUNTIME_URL"],secrets.token_urlsafe(48),
+                               demo_enabled=True)) as client:
+        def login(name,role=None):
+            prefix="/api/v1/staff/auth" if role else "/api/v1/auth"
+            tokens=client.post(prefix+"/login",json={"institution":campus,"identifier":name,
+                "password":password}).raise_for_status().json()
+            headers={"Authorization":f"Bearer {tokens['access_token']}"}
+            if role:
+                given=client.get("/api/v1/staff/workspace",headers=headers).raise_for_status().json()["roles"]
+                binding=next(b["id"] for b in given if b["code"]==role)
+                tokens=client.put("/api/v1/staff/workspace/role",headers=headers,json={"binding_id":binding}).raise_for_status().json()
+                headers={"Authorization":f"Bearer {tokens['access_token']}"}
+            return headers
+
+        teacher=login("teacher","professor")
+        self_review=login("teacher","hod")
+        head=login("head","hod")
+        outside=login("other","professor")
+        student=login("CSE001")
+        manager=login("manager","management")
+        course=f"/api/v1/me/courses/{offering}"
+        base="/api/v1/staff/curriculum"
+        assert client.get(base,headers=outside).json()["offerings"]==[]
+
+        def curriculum(change, before=None):
+            key=str(uuid4())
+            submission={"id":key,"offering_id":str(offering),"change":change}
+            assert client.post(base+"/requests",headers=outside,json=submission).status_code==404
+            response=client.post(base+"/requests",headers=teacher,json=submission)
+            assert response.status_code==204,response.text
+            assert client.post(base+"/requests",headers=teacher,json=submission).status_code==204
+            if before:
+                before()
+            assert any(row["id"]==key and row["may_review"] for row in client.get(base,headers=head).json()["requests"])
+            decision={"approve":True,"reason":"Synthetic review"}
+            path=base+f"/requests/{key}/decision"
+            assert client.put(path,headers=self_review,json=decision).status_code==404
+            assert client.put(path,headers=head,json=decision).status_code==204
+            assert client.put(path,headers=head,json=decision).status_code==204
+
+        syllabus_before=client.get(course,headers=student).raise_for_status().json()["syllabus"]
+        def check_syllabus_unpublished():
+            assert client.get(course,headers=student).json()["syllabus"]==syllabus_before
+        curriculum({"kind":"syllabus","body":"Synthetic approved syllabus"},check_syllabus_unpublished)
+        assert client.get(course,headers=student).json()["syllabus"]=="Synthetic approved syllabus"
+        unit, lesson, material=(str(uuid4()) for _ in range(3))
+        curriculum({"kind":"unit","id":unit,"position":100,"title":"New unit"})
+        curriculum({"kind":"lesson","id":lesson,"parent_id":unit,"position":1,"title":"New lesson",
+                    "body":"Synthetic classroom content","media_type":"video","media_url":"https://example.test/class"})
+        curriculum({"kind":"material","id":material,"parent_id":lesson,"filename":"worksheet.txt","body":"Synthetic worksheet"})
+        course_rows=client.get(course,headers=student).json()["lessons"]
+        assert next(row for row in course_rows if row["id"]==lesson)["materials"][0]["id"]==material
+
+        corrections="/api/v1/staff/attendance-corrections"
+        rows=client.get(corrections,headers=head).raise_for_status().json()
+        mark=next(row for row in rows if row["student"]=="Student One")
+        path=corrections+f"/{mark['session_id']}/{mark['student_id']}"
+        update={"operation_id":str(uuid4()),"status":"excused","credit":None,"reason":"Synthetic evidence",
+                "expected_status":mark["status"],"expected_credit":mark["credit"]}
+        assert client.put(path,headers=teacher,json=update).status_code==403
+        assert client.put(path,headers=head,json=update).status_code==204
+        assert client.put(path,headers=head,json=update).status_code==204
+        assert client.put(path,headers=head,json={**update,"operation_id":str(uuid4())}).status_code==409
+        history=client.get("/api/v1/me/attendance/history",headers=student,
+                           params={"session_id":mark["session_id"]}).raise_for_status().json()
+        assert history[0]["status"]=="excused"
+
+        ticket=str(uuid4())
+        new_question={"id":ticket,"offering_id":str(offering),"category":"doubt",
+                      "subject":"Question about lesson","body":"May I see another example?"}
+        result=client.post("/api/v1/me/support",headers=student,json=new_question)
+        assert result.status_code in (200,201),result.text
+        discussion="/api/v1/staff/discussions/"+ticket
+        assert client.get(discussion,headers=outside).status_code==404
+        assert client.get(discussion,headers=teacher).json()["body"]==new_question["body"]
+        for action in ("reply","resolved","reopened"):
+            event={"id":str(uuid4()),"action":action,"message":"Synthetic "+action}
+            assert client.post(discussion+"/actions",headers=outside,json=event).status_code==404
+            assert client.post(discussion+"/actions",headers=teacher,json=event).status_code==204
+            assert client.post(discussion+"/actions",headers=teacher,json=event).status_code==204
+        thread=client.get("/api/v1/me/support/"+ticket,headers=student).raise_for_status().json()
+        assert thread["status"]=="in_progress"
+        assert [entry["action"] for entry in thread["messages"]]==["reply","resolved","reopened"]
+        work="/api/v1/staff/management/work"
+        request_id=str(uuid4())
+        assert client.post("/api/v1/staff/approvals",headers=teacher,json={
+            "id":request_id,"kind":"institution_notice","title":"Synthetic meeting notice","message":"Test message",
+        }).status_code==204
+        assert client.get(work,headers=head).status_code==403
+        counts={entry["category"]:entry["total"] for entry in client.get(work,headers=manager).raise_for_status().json()}
+        assert counts["approvals"]==1
+        page=client.get(work+"/approvals",headers=manager,params={"limit":1}).raise_for_status().json()
+        assert [item["id"] for item in page["items"]]==[request_id]
+        assert page["total"]==counts["approvals"]
+        empty=client.get(work+"/approvals",headers=manager,params={"offset":1}).raise_for_status().json()
+        assert empty=={"items":[],"total":1}
+    owner.dispose()

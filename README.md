@@ -146,3 +146,11 @@ Select **Exam Cell** and open **Exams and hall tickets**. The workspace uses pub
 In **Finance**, issue an invoice, filter past-due invoices, and send a Student inbox reminder. Students can submit an offline bank transfer proof through the existing fee flow, and Finance can verify it in **Payment review**. The original receipt records the settled payment. The invoice summary includes credits, recorded refunds, net paid and outstanding amounts.
 
 Finance can request a concession, discount, scholarship or offline refund. A different staff member in the Management workspace reviews the request. Approved credits apply to the invoice automatically. For refunds, Finance records the external transaction reference after the refund has taken place. A refund reduces net paid, so it can reopen an outstanding balance if the charge remains due. Reconciliation reports group payments and recorded refunds over the selected dates. The demo uses synthetic transactions.
+
+### Curriculum, corrections, and Management queues
+
+Use **Curriculum** to submit course content for review. Changes stay out of the Student view until a separate HOD or academic coordinator approves them. Catalog content is shared across offerings of a course, so authoring requires scope over every published offering affected by the change.
+
+Use **Attendance corrections** as a HOD or academic coordinator to correct an already published mark, give a reason, and preserve its prior values. A stale correction must be reloaded. Use **Course discussions** as faculty or HOD to reply to a private student question, resolve it, or reopen it before the student closes it.
+
+Management's **Operations queues** shows counts and pageable lists for pending approvals other staff submitted, admissions decisions, offline payments waiting for verification, and open support tickets.

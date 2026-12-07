@@ -109,13 +109,25 @@ function render(data) {
     if (["hostel_transport", "management"].includes(role)) {
       addTool("Hostel and transport", "Rooms, routes, and allocations", () => logisticsPanel(role));
     }
-    if (role === "management") addTool("Audit log", "Review recorded staff activity", auditPanel);
+    if (role === "management") {
+      addTool("Operations queues", "See open work across campus teams", managementWork);
+      addTool("Audit log", "Review recorded staff activity", auditPanel);
+    }
     if (role === "academic_coordinator") addTool("Timetable and faculty", "Allocate faculty and schedule classes", coordinatorPanel);
     if (["admissions", "management", "finance"].includes(role)) {
       addTool("Admissions", "Applications, offers, and enrollment", () => admissionsPanel(role));
     }
     if (role === "mentor") addTool("Mentees", "View assigned students and follow-ups", menteesPanel);
     if (role === "user_admin") addTool("Staff accounts", "Invite staff and manage accounts", staffAccountsPanel);
+    if (["professor","assistant_professor","hod","academic_coordinator"].includes(role)) {
+      addTool("Curriculum", "Author and review course content", () => curriculumPanel(role));
+    }
+    if (["hod","academic_coordinator"].includes(role)) {
+      addTool("Attendance corrections", "Review and correct published marks", attendanceCorrectionsPanel);
+    }
+    if (["professor","assistant_professor","hod"].includes(role)) {
+      addTool("Course discussions", "Respond to and resolve student questions", discussionPanel);
+    }
     if (role === "exam_cell") addTool("Exams and hall tickets", "Schedules, eligibility, and tickets", examCellPanel);
     if (["professor", "assistant_professor", "hod", "exam_cell"].includes(role)) {
       addTool("Marks and results", "Enter, review, and prepare marks for publication", () => marksPanel(role));
@@ -1173,4 +1185,184 @@ async function marksPanel(role) {
     }
     panel.append(card);
   }
+}
+
+async function curriculumPanel(role) {
+  const data = await api("/curriculum");
+  panel.replaceChildren(element("h3", "Curriculum"));
+  if (!data.offerings.length) panel.append(element("p", "No courses are available for this role."));
+  for (const offering of data.offerings) {
+    const card = element("article");
+    card.append(element("h4", offering.title), button("Open curriculum", () => editCurriculum(role, offering)));
+    panel.append(card);
+  }
+  for (const row of data.requests) {
+    const card = element("article");
+    const payload = row.payload;
+    card.append(element("h4", row.course + " · " + labelFor(row.kind)),
+      element("p", labelFor(row.status) + (payload.title ? " · " + payload.title : "")));
+    if (payload.body) card.append(element("p", payload.body));
+    if (payload.media_url) card.append(element("p", payload.media_url));
+    if (row.review_reason) card.append(element("p", row.review_reason));
+    if (row.may_review) {
+      card.append(form("Save review", [
+        choices("Decision", "approve", [["true","Approve and publish"],["false","Reject"]]), field("Reason", "reason"),
+      ], async data => {
+        await api("/curriculum/requests/" + row.id + "/decision", "PUT",
+          {approve: data.approve === "true", reason: data.reason});
+        await curriculumPanel(role);
+      }));
+    }
+    panel.append(card);
+  }
+}
+
+function fillField(label, name, current, type = "text", required = true) {
+  const wrapper = field(label, name, type);
+  const input = wrapper.querySelector("input,textarea");
+  input.value = current ?? "";
+  input.required = required;
+  return wrapper;
+}
+
+function curriculumForm(role, offering, kind, parent = null, existing = {}) {
+  const input = [];
+  if (kind === "unit" || kind === "lesson") {
+    input.push(fillField("Title", "title", existing.title), fillField("Display order", "position", existing.position, "number"));
+  }
+  if (kind === "material") input.push(fillField("File name (.txt)", "filename", existing.filename));
+  if (kind !== "unit") input.push(fillField("Content", "body", existing.body, "textarea"));
+  if (kind === "lesson") {
+    const media = choices("Media", "media_type", [["","None"],["video","Video"],["pdf","PDF"],["presentation","Presentation"]]);
+    media.querySelector("select").value = existing.media_type ?? "";
+    input.push(media, fillField("HTTPS media link", "media_url", existing.media_url, "url", false));
+  }
+  return form("Submit " + kind + " for review", input, async data => {
+    if (data.position !== undefined) data.position = Number(data.position);
+    if (kind === "lesson") {
+      data.media_type ||= null;
+      data.media_url ||= null;
+    }
+    if (kind !== "syllabus") data.id = existing.id ?? crypto.randomUUID();
+    if (parent) data.parent_id = parent;
+    await api("/curriculum/requests", "POST", {
+      id: crypto.randomUUID(), offering_id: offering.offering_id, change: {kind, ...data},
+    });
+    await curriculumPanel(role);
+  });
+}
+
+function editCurriculum(role, offering) {
+  const senior = role !== "assistant_professor";
+  panel.replaceChildren(element("h3", offering.title), button("Back to curriculum", () => curriculumPanel(role)));
+  if (senior) {
+    panel.append(curriculumForm(role, offering, "syllabus", null, {body: offering.syllabus}),
+      curriculumForm(role, offering, "unit"));
+  }
+  for (const unit of offering.units) {
+    const section = element("article");
+    section.append(element("h4", unit.title));
+    if (senior) section.append(curriculumForm(role, offering, "unit", null, unit));
+    section.append(curriculumForm(role, offering, "lesson", unit.id));
+    for (const lesson of unit.lessons) {
+      const tools = element("details");
+      tools.append(element("summary", lesson.title), curriculumForm(role, offering, "lesson", unit.id, lesson),
+        curriculumForm(role, offering, "material", lesson.id));
+      for (const material of lesson.materials) {
+        tools.append(curriculumForm(role, offering, "material", lesson.id, material));
+      }
+      section.append(tools);
+    }
+    panel.append(section);
+  }
+}
+
+async function attendanceCorrectionsPanel() {
+  const rows = await api("/attendance-corrections");
+  panel.replaceChildren(element("h3", "Attendance corrections"));
+  if (!rows.length) panel.append(element("p", "No published marks are available for your departments."));
+  for (const row of rows) {
+    const card = element("article");
+    const statuses = ["present","absent","late","excused"];
+    const state = choices("Corrected status", "status", statuses.map(value => [value, labelFor(value)]));
+    state.querySelector("select").value = row.status;
+    const credit = fillField("Credit from 0 to 1 (blank excludes it)", "credit", row.credit, "number", false);
+    credit.querySelector("input").step = "0.0001";
+    card.append(element("h4", row.student + " · " + row.course),
+      element("p", new Date(row.starts_at).toLocaleString() + " · " + labelFor(row.status)),
+      form("Save correction", [state, credit, field("Reason", "reason")], async data => {
+        await api("/attendance-corrections/" + row.session_id + "/" + row.student_id, "PUT", {
+          operation_id: crypto.randomUUID(), status: data.status, credit: data.credit || null, reason: data.reason,
+          expected_status: row.status, expected_credit: row.credit,
+        });
+        await attendanceCorrectionsPanel();
+      }));
+    panel.append(card);
+  }
+}
+
+async function discussionPanel() {
+  const rows = await api("/discussions");
+  panel.replaceChildren(element("h3", "Course discussions"));
+  if (!rows.length) panel.append(element("p", "No student questions to review."));
+  for (const row of rows) {
+    const card = element("article");
+    card.append(element("h4", row.subject), element("p", row.course + " · " + row.student + " · " + labelFor(row.status)),
+      button("Open discussion", () => discussionDetail(row.id)));
+    panel.append(card);
+  }
+}
+
+async function discussionDetail(id) {
+  const path = "/discussions/" + id;
+  const row = await api(path);
+  panel.replaceChildren(element("h3", row.subject), button("Back to discussions", discussionPanel),
+    element("p", row.course + " · " + row.student + " · " + labelFor(row.status)), element("p", row.body));
+  for (const entry of row.messages) {
+    const card = element("article");
+    card.append(element("h4", entry.from_student ? "Student" : "Staff"), element("p", entry.detail));
+    panel.append(card);
+  }
+  if (row.status !== "closed") {
+    const actions = row.status === "resolved" ? [["reopened","Reopen"]] : [["reply","Reply"],["resolved","Resolve"]];
+    panel.append(form("Save action", [choices("Action", "action", actions), field("Message", "message", "textarea")],
+      async data => {
+        await api(path + "/actions", "POST", {id: crypto.randomUUID(), ...data});
+        await discussionDetail(id);
+      }));
+  }
+}
+
+const managementQueueLabels = {
+  approvals: "Pending approvals",
+  admissions: "Admissions decisions",
+  payments: "Offline payments awaiting Finance",
+  support: "Open support tickets",
+};
+
+async function managementWork() {
+  const counters = await api("/management/work");
+  panel.replaceChildren(element("h3", "Operations queues"));
+  for (const counter of counters) {
+    const card = element("article");
+    card.append(element("h4", managementQueueLabels[counter.category]), element("p", String(counter.total)),
+      button("View queue", () => managementWorkList(counter.category)));
+    panel.append(card);
+  }
+}
+
+async function managementWorkList(category, offset = 0) {
+  const {items, total} = await api("/management/work/" + category + "?offset=" + offset);
+  panel.replaceChildren(element("h3", managementQueueLabels[category]), button("All queues", managementWork));
+  if (category === "approvals") panel.append(button("Open approval workspace", approvalPanel));
+  if (category === "admissions") panel.append(button("Open Admissions workspace", () => admissionsPanel("management")));
+  if (!items.length) panel.append(element("p", "No records on this page."));
+  for (const item of items) {
+    const row = element("article");
+    row.append(element("h4", category === "payments" ? item.label : item.label.replaceAll("_", " ")),
+      element("p", labelFor(item.status) + " · " + new Date(item.updated_at).toLocaleString()));
+    panel.append(row);
+  }
+  if (offset > 0) panel.append(button("Previous page", () => managementWorkList(category, Math.max(0, offset - 25))));
+  if (offset + items.length < total) panel.append(button("Next page", () => managementWorkList(category, offset + 25)));
 }

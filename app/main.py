@@ -1,4 +1,5 @@
 import os
+import json
 from contextlib import asynccontextmanager
 from datetime import date
 from hashlib import sha256
@@ -18,7 +19,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import make_engine, set_identity
-from app.modules import academic_records, account_setup, admissions, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, notifications, quizzes, staff, staff_accounts, staff_exams, staff_finance, staff_marks, staff_operations, staff_workflows, student_documents, student_services, students, support
+from app.modules import academic_records, account_setup, admissions, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, notifications, quizzes, staff, staff_accounts, staff_exams, staff_finance, staff_marks, staff_operations, staff_teaching, staff_workflows, student_documents, student_services, students, support
 
 bearer = HTTPBearer(auto_error=False)
 Bearer = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
@@ -1370,6 +1371,99 @@ def create_app(
         with engine.begin() as connection:
             service_access(connection, credentials, "attendance")
             student_services.correct_attendance(connection, session_id, student_id, body)
+
+    curriculum_roles = ("professor", "assistant_professor", "hod", "academic_coordinator")
+    academic_review_roles = ("hod", "academic_coordinator")
+    discussion_roles = ("professor", "assistant_professor", "hod")
+
+    @app.get("/api/v1/staff/curriculum")
+    def curriculum_overview(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, curriculum_roles)
+            return {
+                "offerings": staff_operations.rows(connection, "SELECT * FROM portal.curriculum_courses()"),
+                "requests": staff_operations.rows(connection, "SELECT * FROM portal.curriculum_queue()"),
+            }
+
+    @app.post("/api/v1/staff/curriculum/requests", status_code=204)
+    def curriculum_request(body: staff_teaching.CurriculumProposal, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, curriculum_roles)
+            staff_operations.run(connection, """
+              SELECT portal.submit_curriculum(:id,:offering,:kind,CAST(:change AS jsonb))
+            """, {"id": body.id, "offering": body.offering_id, "kind": body.change.kind,
+                  "change": json.dumps(body.change.model_dump(mode="json", exclude={"kind"}))})
+
+    @app.put("/api/v1/staff/curriculum/requests/{change_id}/decision", status_code=204)
+    def curriculum_decision(change_id: UUID, body: staff_teaching.CurriculumDecision, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, academic_review_roles)
+            staff_operations.run(connection, "SELECT portal.decide_curriculum(:id,:approve,:reason)",
+                                 {"id": change_id, **body.model_dump()})
+
+    @app.get("/api/v1/staff/attendance-corrections")
+    def scoped_attendance_queue(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, academic_review_roles)
+            return staff_operations.rows(connection, "SELECT * FROM portal.staff_correction_queue()")
+
+    @app.put("/api/v1/staff/attendance-corrections/{session_id}/{student_id}", status_code=204)
+    def scoped_attendance_correction(session_id: UUID, student_id: UUID,
+                                     body: staff_teaching.ScopedAttendanceCorrection, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, academic_review_roles)
+            staff_operations.run(connection, """
+              SELECT portal.staff_correct_mark(:operation_id,:session,:student,:expected_status,:expected_credit,
+                                               :status,:credit,:reason)
+            """, {"session": session_id, "student": student_id, **body.model_dump()})
+
+    @app.get("/api/v1/staff/discussions")
+    def discussion_queue(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, discussion_roles)
+            return staff_operations.rows(connection, "SELECT * FROM portal.staff_discussions(NULL)")
+
+    @app.get("/api/v1/staff/discussions/{ticket_id}")
+    def discussion_detail(ticket_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, discussion_roles)
+            rows = staff_operations.rows(connection, "SELECT * FROM portal.staff_discussions(:id)", {"id": ticket_id})
+            if not rows:
+                raise HTTPException(404, "Discussion unavailable in this workspace")
+            return rows[0]
+
+    @app.post("/api/v1/staff/discussions/{ticket_id}/actions", status_code=204)
+    def discussion_moderation(ticket_id: UUID, body: staff_teaching.DiscussionModeration, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, discussion_roles)
+            staff_operations.run(connection, "SELECT portal.moderate_discussion(:ticket,:id,:action,:message)",
+                                 {"ticket": ticket_id, **body.model_dump()})
+
+    @app.get("/api/v1/staff/management/work")
+    def management_work_counts(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.management_work_counts()")
+
+    @app.get("/api/v1/staff/management/work/{category}")
+    def management_work_queue(category: Literal["approvals", "admissions", "payments", "support"],
+                              credentials: Bearer, response: Response,
+                              limit: Annotated[int, Query(ge=1, le=100)] = 25,
+                              offset: Annotated[int, Query(ge=0, le=100000)] = 0):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            payload = connection.execute(text("""
+                SELECT coalesce((SELECT jsonb_agg(to_jsonb(w) ORDER BY w.updated_at DESC,w.id)
+                                 FROM portal.management_work_page(:category,:limit,:offset) w),'[]'::jsonb) AS items,
+                       coalesce((SELECT total FROM portal.management_work_counts() WHERE category=:category),0) AS total
+            """), {"category": category, "limit": limit, "offset": offset}).mappings().one()
+            return dict(payload)
 
     @app.get("/api/v1/staff/marks")
     def marks_queue(credentials: Bearer, response: Response):
