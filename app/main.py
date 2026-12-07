@@ -18,7 +18,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import make_engine, set_identity
-from app.modules import academic_records, account_setup, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, notifications, quizzes, student_documents, student_services, students, support
+from app.modules import academic_records, account_setup, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, notifications, quizzes, staff, student_documents, student_services, students, support
 
 bearer = HTTPBearer(auto_error=False)
 Bearer = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
@@ -82,6 +82,14 @@ def create_app(
                 digest = sha256((demo_root / "assets" / asset).read_bytes()).hexdigest()[:16]
                 html = html.replace(f'"{url}"', f'"{url}?v={digest}"')
             return HTMLResponse(html, headers={
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+                "X-Content-Type-Options": "nosniff",
+            })
+
+        @app.get("/demo/staff", include_in_schema=False)
+        def staff_demo():
+            return HTMLResponse((demo_root / "staff.html").read_text(encoding="utf-8"), headers={
                 "Cache-Control": "no-store",
                 "Content-Security-Policy": "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
                 "X-Content-Type-Options": "nosniff",
@@ -155,6 +163,49 @@ def create_app(
             identity = authenticated(connection, credentials, allow_setup=True)
             auth.revoke(connection, identity.session_id)
         return Response(status_code=204)
+
+    def staff_identity(connection: Connection, credentials: HTTPAuthorizationCredentials | None) -> auth.Identity:
+        if credentials is None:
+            raise auth.unauthorized()
+        return auth.authenticate(connection, credentials.credentials, secret, demo_enabled, staff=True)
+
+    @app.post("/api/v1/staff/auth/login", response_model=auth.Tokens)
+    def staff_login(body: auth.Login, request: Request, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        peer = request.client.host if request.client is not None else "unknown"
+        return auth.login(engine, body, peer, secret, demo_enabled, staff=True)
+
+    @app.post("/api/v1/staff/auth/refresh", response_model=auth.Tokens)
+    def staff_refresh(body: auth.Refresh, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return auth.rotate(engine, body.refresh_token, secret, demo_enabled, staff=True)
+
+    @app.post("/api/v1/staff/auth/logout", status_code=204)
+    def staff_logout(credentials: Bearer):
+        with engine.begin() as connection:
+            auth.revoke(connection, staff_identity(connection, credentials).session_id)
+        return Response(status_code=204)
+
+    @app.get("/api/v1/staff/workspace", response_model=staff.Workspace)
+    def staff_workspace(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            return staff.workspace(connection, staff_identity(connection, credentials))
+
+    @app.put("/api/v1/staff/workspace/role", response_model=staff.Access)
+    def staff_select_role(body: staff.Selection, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            return staff.select_role(connection, staff_identity(connection, credentials), body.binding_id, secret)
+
+    @app.get("/api/v1/staff/dashboard", response_model=staff.Role)
+    def staff_dashboard(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active = staff.workspace(connection, staff_identity(connection, credentials)).active_role
+            if active is None:
+                raise HTTPException(403, "Select an active staff role")
+            return active
 
     @app.get("/api/v1/auth/setup")
     def account_setup_status(credentials: Bearer, response: Response):

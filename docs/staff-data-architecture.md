@@ -1,0 +1,49 @@
+# Staff Portal data architecture
+
+Status: proposal for review. The Desktop application is the candidate Student Portal baseline. Its source is outside Git. The named repository tracks only a README and ignore rules at 5fe8668. The local database reports revision 0023_student_workflows. A read-only archive restored into a private PostgreSQL cluster at the same revision. Catalog inspection on the restore found RLS enabled on 39 of 48 portal tables. Each remaining table needs classification by ownership and runtime grants before any isolation claim.
+
+## Shared application
+
+One FastAPI app serves Student and Staff routes and uses one PostgreSQL schema and Alembic history. Retain existing Student login, tokens, URLs, response shapes, record identifiers and publication rules. Build Staff screens as a separate entry within the existing frontend. Use one integrated localhost demo backed by an isolated database. Read-only dashboard projections call the same domain queries as operational modules. Preserve existing faculty assessment authoring, assignment reviews, attendance corrections, student leave, hall tickets, fees, documents, revaluation and notices; generalize their authorization and services where the current behavior is narrower than the PDF.
+
+## Identity and permissions
+
+Resolve the institution slug and staff identifier through a restricted login function, then verify credentials, active institutional membership and any tenant MFA policy. Reuse users, memberships, sessions and refresh rotation. Add verified staff identifier and profile linkage. An authenticated staff session chooses exactly one enabled binding. Store its binding ID server-side with a session authorization version. On switch or revocation, invalidate earlier role tokens and rebuild menu capabilities from the current binding. Check scope at every API call, service query, bulk item, export, download and queued action. Use transaction-local database settings derived from the verified session, clear them at transaction end, and fail closed when context is missing.
+
+Application authorization checks role, action and object scope. RLS uses institutional ownership and, where applicable, active binding scope with write checks. Use composite institution foreign keys to prevent cross-tenant links, separate owner and runtime roles, review privileged database functions and test their execute grants and fixed search paths. Apply authorization before filters, aggregates and pagination. Keep mentor case notes and guardian contact fields in narrower permissions than the student summary. Administrative functions require explicit grants and cannot grant a scope the administrator is unauthorized to delegate.
+
+| Role | Default scope | Examples of allowed work |
+|---|---|---|
+| Professor | Allocated course offerings and their enrollments | Content, attendance, assessments, course analytics and draft marks. Publication and leave decisions require explicit grants. |
+| Assistant Professor | Allocated offerings and enrolled students | Prepare content, mark attendance, evaluate, and submit marks for review. |
+| Mentor | Effective mentee assignments | Student 360 with approved fields, counseling, alerts, tasks and follow-ups. |
+| HOD and authorized academic roles | Assigned departments, offerings or exam cohorts | Review marks and curriculum, approve permitted corrections or leave, or operate exam workflows. |
+| Management | Assigned institution or narrower delegation | Institutional reporting and authorized approvals. Record visibility still follows module and action. |
+| Admin Staff | Assigned operating function and data scope | Admissions, finance, exam cell, coordination, HR, support, or hostel/transport. Each function gets its own grant. |
+| Authorized user administrator | Assigned institution or delegated scope | Invite, verify and deactivate staff, manage permissible role assignments and revoke sessions. |
+
+## Proposed physical model and data dictionary
+
+Names below are candidates. Match existing schema functions and policies before migration. All new IDs are UUID, event times are timestamptz, and institution ownership participates in foreign keys and uniqueness as applicable.
+
+| Relation and keys | Important fields and relationships |
+|---|---|
+| Existing institutions, users, memberships, students, sessions | Membership anchors staff-to-tenant identity. Preserve institutional student profile as one record across CRM, LMS, support and finance. Add staff binding and authorization version to sessions additively. |
+| staff_profiles (institution_id, user_id) | Membership FK, normalized employee ID unique per institution, department, designation, reporting manager and lifecycle state. Invitations store hashed one-use tokens and expiry. |
+| staff_role_bindings (institution_id, id) | Staff FK, role code, validity range, revocation and version. Scope links reference departments, offerings, mentee assignments or operations through typed relationships. Tenant-wide scope is explicit. |
+| faculty_allocations (institution_id, id) | Staff and course offering FKs, effective interval and assignment type. Review and migrate the existing assignment reviewer/author grants before consolidation. |
+| mentor_assignments (institution_id, id), mentor_cases (institution_id, id) | Assignment connects eligible staff to a student or resolved cohort scope with effective dates. Case references assignment and student, tracks risk source, restricted notes, follow-up, due date and resolution. |
+| approval requests and decisions (institution_id, id) | One pending request per domain record and version where required. Use typed link tables/domain keys for course, marks, results, leave, invoices and notices. Store submitter binding, required approver scope, outcome, reason, policy version and timestamps. |
+| audit_events and outbox_events (institution_id, id) | Append-only audit uses actor, active binding, action, target, redacted change, source metadata and outcome. Outbox uses an idempotency key, audience, delivery state, attempts and scheduled time. Feed shared notifications and delivery reports. |
+| admissions leads, applications and stage events (institution_id, id) | Counselor binding, intake/program, stage, communication and follow-up, document references, decision and offer. Enrollment links to the existing student and membership in one idempotent transition. |
+| Existing learning, attendance and assessment relations | Reuse courses, offerings, enrollments, units, lessons, materials, sessions, attendance and corrections, assignments, submissions and quizzes. Add supported section delivery identity, attendance policy version and publication metadata without changing historical IDs. |
+| Existing exam, finance, services and message relations | Reuse exam sessions, registrations, hall tickets, term results and results lines, invoices, payments, leave, revaluation, student documents, support, announcements and notifications. Add only missing draft, authorization, approval or reconciliation details. |
+| HR and logistics operational records | Link onboarding and leave to staff profiles. Track payroll inputs as restricted records. Rooms, routes and allocations reference students and shared invoicing. Retain allocation history. |
+
+For critical changes, validate the current state and version in the same transaction as the domain transition, approval decision, audit event and outbox record. Retry delivery separately with a unique event key. Keep published attendance, marks, results and transactions historically traceable through corrections or reversals. Keep raw credentials, payment secrets and uploaded document bytes out of audit records.
+
+## Approval and implementation order
+
+Review the PDF inconsistencies explicitly. Management authorizes institution result release, exam staff executes it, and professors may publish course feedback within their assigned scope. A mentor dashboard grants assigned student access. Any departmental CRM visibility needs an independent delegation. Local verification can use synthetic rules. The pilot team still owns institution-specific academic structure, official data ownership/import, attendance thresholds and correction windows, grading, approval chains, guardian access and channels, file retention/location, and provider choices. Confirm scope for placement, alumni and any provider integrations.
+
+Establish a Git Student baseline by importing a vetted source allowlist to a review branch descending from 5fe8668 or by identifying a canonical code-bearing commit. Keep credentials, demo state, database dumps, logs and institution records outside Git. Verify the source manifest, a clean migration chain and a full disposable database regression run. Base feature/staff-portal on the accepted baseline. Add schema changes after 0023 only after comparing both branch heads. Test upgrade, data retention, runtime permissions and restore recovery on copies. Use a local integration branch and a dedicated localhost port after checking availability. Main merge requires separate approval after verification.

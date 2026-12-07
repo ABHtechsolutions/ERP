@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ABH Staff Portal</title>
+  <link rel="stylesheet" href="/demo/assets/staff.css">
+  <script src="/demo/assets/staff.js" defer></script>
+</head>
+<body>
+  <main>
+    <a href="/demo">Student Portal</a>
+    <h1>Staff Portal</h1>
+    <form id="login">
+      <label>Institution <input name="institution" required autocomplete="organization"></label>
+      <label>Email or staff ID <input name="identifier" required autocomplete="username"></label>
+      <label>Password <input name="password" required type="password" autocomplete="current-password"></label>
+      <button>Sign in</button>
+    </form>
+    <section id="workspace" hidden>
+      <p id="welcome"></p>
+      <label>Active role <select id="roles"></select></label>
+      <h2 id="dashboard"></h2>
+      <button id="logout" type="button">Sign out</button>
+    </section>
+    <p id="message" role="status"></p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,9 @@
+:root { color-scheme: light; font-family: system-ui, sans-serif; background: #eef3f6; color: #142c38; }
+main { max-width: 34rem; margin: 8vh auto; padding: 2rem; background: white; border-radius: 1rem; }
+form, label { display: grid; gap: .5rem; }
+form { gap: 1rem; }
+input, select, button { font: inherit; padding: .65rem; border: 1px solid #647e8b; border-radius: .35rem; }
+button { color: white; background: #17536c; cursor: pointer; }
+a { color: #17536c; }
+
+[hidden] { display: none !important; }

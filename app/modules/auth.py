@@ -19,6 +19,7 @@ ACCESS_TTL = timedelta(minutes=10)
 SESSION_TTL = timedelta(days=7)
 ISSUER = "abh-student-portal"
 AUDIENCE = "abh-student-api"
+STAFF_AUDIENCE = "abh-staff-api"
 
 
 class Login(BaseModel):
@@ -43,6 +44,8 @@ class Identity:
     institution: UUID
     user_id: UUID
     session_id: UUID
+    staff: bool = False
+    role_version: int = 0
 
 
 def unauthorized() -> HTTPException:
@@ -57,19 +60,25 @@ def digest(secret: str) -> bytes:
 
 def make_tokens(identity: Identity, refresh_secret: str, jwt_secret: str) -> Tokens:
     issued_at = datetime.now(UTC)
-    access = jwt.encode({
+    access = make_access(identity, jwt_secret, issued_at)
+    return Tokens(access_token=access, refresh_token=f"{identity.session_id}.{refresh_secret}")
+
+
+def make_access(identity: Identity, jwt_secret: str, issued_at: datetime | None = None) -> str:
+    issued_at = issued_at or datetime.now(UTC)
+    return jwt.encode({
         "iss": ISSUER,
-        "aud": AUDIENCE,
+        "aud": STAFF_AUDIENCE if identity.staff else AUDIENCE,
         "sub": str(identity.user_id),
         "tid": str(identity.institution),
         "sid": str(identity.session_id),
         "iat": issued_at,
         "exp": issued_at + ACCESS_TTL,
+        **({"rv": identity.role_version} if identity.staff else {}),
     }, jwt_secret, algorithm="HS256")
-    return Tokens(access_token=access, refresh_token=f"{identity.session_id}.{refresh_secret}")
 
 
-def login(engine: Engine, body: Login, peer: str, jwt_secret: str, allow_demo: bool = False) -> Tokens:
+def login(engine: Engine, body: Login, peer: str, jwt_secret: str, allow_demo: bool = False, *, staff: bool = False) -> Tokens:
     institution = body.institution.lower()
     identifier = body.identifier.lower()
     rate_keys = [
@@ -90,7 +99,7 @@ def login(engine: Engine, body: Login, peer: str, jwt_secret: str, allow_demo: b
             if count >= limit:
                 raise HTTPException(429, "Too many login attempts", headers={"Retry-After": "900"})
 
-        account = connection.execute(text("""
+        lookup = """
             SELECT i.id AS institution_id, u.id AS user_id, u.password_hash
             FROM portal.student_logins AS l
             JOIN portal.institutions AS i ON i.id = l.institution_id
@@ -98,7 +107,12 @@ def login(engine: Engine, body: Login, peer: str, jwt_secret: str, allow_demo: b
             JOIN portal.users AS u ON u.id = l.user_id
             WHERE i.slug = :institution AND l.identifier = :identifier
               AND i.active AND m.active AND u.active AND (NOT i.demo_only OR :allow_demo)
-        """), {"institution": institution, "identifier": identifier, "allow_demo": allow_demo}).mappings().one_or_none()
+        """
+        if staff:
+            lookup = "SELECT * FROM portal.staff_credentials(:institution, :identifier, :allow_demo)"
+        account = connection.execute(text(lookup), {
+            "institution": institution, "identifier": identifier, "allow_demo": allow_demo,
+        }).mappings().one_or_none()
 
         try:
             verified = PASSWORDS.verify(account.password_hash if account else DUMMY_HASH, body.password)
@@ -112,49 +126,56 @@ def login(engine: Engine, body: Login, peer: str, jwt_secret: str, allow_demo: b
         else:
             refresh_secret = secrets.token_urlsafe(32)
             session_id = connection.execute(text("""
-                INSERT INTO portal.sessions (institution_id, user_id, refresh_digest, expires_at)
-                VALUES (:institution, :user_id, :digest, :expires_at) RETURNING id
+                INSERT INTO portal.sessions (institution_id, user_id, refresh_digest, expires_at, staff)
+                VALUES (:institution, :user_id, :digest, :expires_at, :staff) RETURNING id
             """), {
                 "institution": account.institution_id,
                 "user_id": account.user_id,
                 "digest": digest(refresh_secret),
+                "staff": staff,
                 "expires_at": datetime.now(UTC) + SESSION_TTL,
             }).scalar_one()
-            identity = Identity(account.institution_id, account.user_id, session_id)
+            identity = Identity(account.institution_id, account.user_id, session_id, staff)
     if account is None or not verified:
         raise unauthorized()
     return make_tokens(identity, refresh_secret, jwt_secret)
 
 
 ACTIVE_SESSION = """
-    SELECT s.id, s.institution_id, s.user_id, s.refresh_digest
+    SELECT s.id, s.institution_id, s.user_id, s.refresh_digest, s.staff_binding_id, s.role_version
     FROM portal.sessions AS s
     JOIN portal.memberships AS m ON (m.institution_id, m.user_id) = (s.institution_id, s.user_id)
     JOIN portal.users AS u ON u.id = s.user_id
     JOIN portal.institutions AS i ON i.id = s.institution_id
-    WHERE s.id = :session AND s.revoked_at IS NULL AND s.expires_at > clock_timestamp()
+    WHERE s.id = :session AND s.staff = :staff AND s.revoked_at IS NULL AND s.expires_at > clock_timestamp()
       AND m.active AND u.active AND i.active AND (NOT i.demo_only OR :allow_demo)
 """
 
 
-def authenticate(connection: Connection, token: str, jwt_secret: str, allow_demo: bool = False) -> Identity:
+def authenticate(connection: Connection, token: str, jwt_secret: str, allow_demo: bool = False, *, staff: bool = False) -> Identity:
     try:
         claims = jwt.decode(
-            token, jwt_secret, algorithms=["HS256"], issuer=ISSUER, audience=AUDIENCE,
+            token, jwt_secret, algorithms=["HS256"], issuer=ISSUER,
+            audience=STAFF_AUDIENCE if staff else AUDIENCE,
             options={"require": ["iss", "aud", "sub", "tid", "sid", "iat", "exp"]},
         )
-        identity = Identity(UUID(claims["tid"]), UUID(claims["sub"]), UUID(claims["sid"]))
+        if staff and type(claims.get("rv")) is not int:
+            raise unauthorized()
+        identity = Identity(UUID(claims["tid"]), UUID(claims["sub"]), UUID(claims["sid"]),
+                            staff, claims.get("rv", 0))
     except (jwt.InvalidTokenError, ValueError, TypeError, AttributeError):
         raise unauthorized() from None
     session = connection.execute(
-        text(ACTIVE_SESSION), {"session": identity.session_id, "allow_demo": allow_demo}
+        text(ACTIVE_SESSION), {"session": identity.session_id, "allow_demo": allow_demo, "staff": staff}
     ).mappings().one_or_none()
     if session is None or (session.institution_id, session.user_id) != (identity.institution, identity.user_id):
+        raise unauthorized()
+    if staff and identity.role_version != session.role_version:
         raise unauthorized()
     return identity
 
 
-def rotate(engine: Engine, token: str, jwt_secret: str, allow_demo: bool = False) -> Tokens:
+def rotate(engine: Engine, token: str, jwt_secret: str, allow_demo: bool = False, *, staff: bool = False) -> Tokens:
     try:
         raw_id, secret = token.split(".", 1)
         session_id = UUID(raw_id)
@@ -165,7 +186,7 @@ def rotate(engine: Engine, token: str, jwt_secret: str, allow_demo: bool = False
     new_secret = None
     with engine.begin() as connection:
         session = connection.execute(
-            text(ACTIVE_SESSION + " FOR UPDATE OF s"), {"session": session_id, "allow_demo": allow_demo}
+            text(ACTIVE_SESSION + " FOR UPDATE OF s"), {"session": session_id, "allow_demo": allow_demo, "staff": staff}
         ).mappings().one_or_none()
         if session is None:
             raise unauthorized()
@@ -185,7 +206,7 @@ def rotate(engine: Engine, token: str, jwt_secret: str, allow_demo: bool = False
                 revoke(connection, session_id)
     if new_secret is None:
         raise unauthorized()
-    return make_tokens(Identity(session.institution_id, session.user_id, session.id), new_secret, jwt_secret)
+    return make_tokens(Identity(session.institution_id, session.user_id, session.id, staff, session.role_version), new_secret, jwt_secret)
 
 
 def revoke(connection: Connection, session_id: UUID) -> None:
