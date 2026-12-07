@@ -510,6 +510,9 @@ async function notificationsPage(offset = 0) {
         else if (item.kind === "support_response") await openTicket(item.record_id);
         else if (item.kind === "document_decision") await documentsPage(item.record_id);
         else if (item.kind === "payment_outcome") await feesPage(item.record_id);
+        else if (item.kind === "course_published") await coursePage(item.record_id);
+        else if (item.kind === "result_published") await resultPage(item.record_id);
+        else if (item.kind === "announcement_published") await announcementsPage(item.record_id);
         else if (item.kind === "attendance_published") {
           const [mark] = await request("/me/attendance/history?session_id=" + item.record_id);
           if (!mark) throw Object.assign(new Error(), {status: 404});
@@ -528,7 +531,8 @@ async function notificationsPage(offset = 0) {
     const labels = {assignment_published: "New assignment published", assignment_feedback: "Assignment feedback released",
       attendance_published: "Attendance published", support_response: "Support ticket updated",
       document_decision: "Document decision available", payment_outcome: "Payment status updated",
-      leave_decision: "Leave request reviewed"};
+      course_published: "Course published", result_published: "Result published",
+      announcement_published: "New announcement", leave_decision: "Leave request reviewed"};
     title.append(node("strong", labels[item.kind] ?? (item.assignment_id ? "Assignment submitted" : "Leave request submitted")),
       node("br"), node("small", formatDate(item.created_at)));
     row.append(title, node("span", item.read_at ? "Read" : "New", "badge"));

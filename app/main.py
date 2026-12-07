@@ -18,7 +18,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import make_engine, set_identity
-from app.modules import academic_records, account_setup, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, notifications, quizzes, staff, student_documents, student_services, students, support
+from app.modules import academic_records, account_setup, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, notifications, quizzes, staff, staff_workflows, student_documents, student_services, students, support
 
 bearer = HTTPBearer(auto_error=False)
 Bearer = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
@@ -203,6 +203,137 @@ def create_app(
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
             return staff.dashboard(connection, staff_identity(connection, credentials))
+
+    def active_staff(connection: Connection, credentials: HTTPAuthorizationCredentials | None,
+                     allowed: tuple[str, ...] = ()) -> staff.Role:
+        role = staff.activate(connection, staff_identity(connection, credentials))
+        if allowed and role.code not in allowed:
+            raise HTTPException(403, "This action is unavailable for the active role")
+        return role
+
+    def teaching_access(connection: Connection, credentials: HTTPAuthorizationCredentials | None) -> None:
+        try:
+            identity = staff_identity(connection, credentials)
+        except HTTPException as error:
+            if error.status_code != 401:
+                raise
+            legacy = authenticated(connection, credentials)
+            if connection.scalar(text("""
+                SELECT EXISTS(SELECT 1 FROM portal.staff_profiles WHERE user_id=:user AND active)
+            """), {"user": legacy.user_id}):
+                raise HTTPException(403, "Sign in to the Staff Portal for teaching actions")
+            return
+        role = staff.activate(connection, identity)
+        if role.code not in ("professor", "assistant_professor"):
+            raise HTTPException(403, "Select an authorized teaching role")
+
+    def finance_access(connection: Connection, credentials: HTTPAuthorizationCredentials | None) -> None:
+        try:
+            identity = staff_identity(connection, credentials)
+        except HTTPException as error:
+            if error.status_code != 401:
+                raise
+            service_access(connection, credentials, "finance")
+            if connection.scalar(text("SELECT EXISTS(SELECT 1 FROM portal.staff_profiles WHERE active)")):
+                raise HTTPException(403, "Sign in to the Staff Portal for finance actions")
+            return
+        if staff.activate(connection, identity).code != "finance":
+            raise HTTPException(403, "Select the Finance role")
+
+    @app.get("/api/v1/staff/approvals")
+    def approval_queue(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials)
+            return staff_workflows.queue(connection)
+
+    @app.post("/api/v1/staff/approvals", status_code=204)
+    def request_approval(body: staff_workflows.ApprovalRequest, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials)
+            staff_workflows.request_approval(connection, body)
+
+    @app.put("/api/v1/staff/approvals/{approval_id}/decision", status_code=204)
+    def approval_decision(approval_id: UUID, body: staff_workflows.ApprovalDecision, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            staff_workflows.decide(connection, approval_id, body)
+
+    @app.get("/api/v1/staff/notifications")
+    def staff_notifications(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials)
+            return staff_workflows.inbox(connection)
+
+    @app.put("/api/v1/staff/notifications/{notification_id}/read", status_code=204)
+    def read_staff_notification(notification_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials)
+            staff_workflows.mark_read(connection, notification_id)
+
+    @app.get("/api/v1/staff/audit")
+    def staff_audit(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return staff_workflows.audit(connection)
+
+    @app.get("/api/v1/staff/mentees")
+    def staff_mentees(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("mentor",))
+            return staff_workflows.mentees(connection)
+
+    @app.get("/api/v1/staff/mentees/{student_id}/cases")
+    def staff_mentor_cases(student_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("mentor",))
+            return staff_workflows.mentor_cases(connection, student_id)
+
+    @app.post("/api/v1/staff/mentees/{student_id}/cases", status_code=204)
+    def staff_save_case(student_id: UUID, body: staff_workflows.MentorCase, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("mentor",))
+            staff_workflows.save_case(connection, student_id, body)
+
+    @app.put("/api/v1/staff/mentor-cases/{case_id}/resolve", status_code=204)
+    def staff_resolve_case(case_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("mentor",))
+            staff_workflows.resolve_case(connection, case_id)
+
+    @app.get("/api/v1/staff/support")
+    def staff_ticket_queue(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("support",))
+            return [dict(row) for row in connection.execute(text("""
+                SELECT t.id,t.subject,t.category,t.status,t.created_at FROM portal.support_tickets t
+                JOIN portal.staff_actor() me ON (me.institution_id,me.user_id)=(t.institution_id,t.assignee_id)
+                WHERE t.user_id<>me.user_id AND t.category<>'doubt'
+                ORDER BY t.created_at DESC,t.id DESC LIMIT 100
+            """)).mappings()]
+
+    @app.get("/api/v1/staff/support/{ticket_id}")
+    def staff_ticket_detail(ticket_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("support",))
+            staff_workflows.require_support_ticket(connection, ticket_id, lock=True)
+            return support.detail(connection, ticket_id)
+
+    @app.post("/api/v1/staff/support/{ticket_id}/actions")
+    def staff_ticket_action(ticket_id: UUID, body: support.TicketAction, credentials: Bearer, response: Response):
+        if body.action not in ("reply", "resolved", "assigned"):
+            raise HTTPException(422, "Select a Staff ticket action")
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("support",))
+            staff_workflows.require_support_ticket(connection, ticket_id, lock=True)
+            return support.apply_action(connection, ticket_id, body)
 
     @app.get("/api/v1/auth/setup")
     def account_setup_status(credentials: Bearer, response: Response):
@@ -396,14 +527,15 @@ def create_app(
     def assignment_review_queue(credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
-            authenticated(connection, credentials)
+            teaching_access(connection, credentials)
             return assignments.review_queue(connection)
 
     @app.get(review_path + "/{receipt_id}/file", response_class=Response)
     def assignment_review_file(receipt_id: UUID, credentials: Bearer):
         with engine.begin() as connection:
-            authenticated(connection, credentials)
+            teaching_access(connection, credentials)
             entry = assignments.review_file(connection, receipt_id)
+            connection.execute(text("SELECT portal.audit_staff_submission_download(:id)"), {"id": receipt_id})
         extension = entry.filename.rpartition(".")[2].lower()
         return Response(entry.file_data, media_type="application/octet-stream", headers={
             "Content-Disposition": f'attachment; filename="submission-{receipt_id}.{extension}"',
@@ -413,14 +545,14 @@ def create_app(
     @app.post(review_path + "/{receipt_id}", status_code=204)
     def record_assignment_review(receipt_id: UUID, body: assignments.ReviewInput, credentials: Bearer):
         with engine.begin() as connection:
-            authenticated(connection, credentials)
+            teaching_access(connection, credentials)
             assignments.record_review(connection, receipt_id, body)
 
     @app.get("/api/v1/staff/assessments")
     def assessment_authoring_workspace(credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
-            authenticated(connection, credentials)
+            teaching_access(connection, credentials)
             view = assessment_authoring.workspace(connection)
             if not view["courses"]:
                 raise HTTPException(403, "An assigned course is required")
@@ -429,31 +561,31 @@ def create_app(
     @app.put("/api/v1/staff/quizzes/{quiz_id}", status_code=204)
     def save_quiz(quiz_id: UUID, body: assessment_authoring.QuizDraft, credentials: Bearer):
         with engine.begin() as connection:
-            authenticated(connection, credentials)
+            teaching_access(connection, credentials)
             assessment_authoring.save_quiz(connection, quiz_id, body)
 
     @app.put("/api/v1/staff/quizzes/{quiz_id}/publish", status_code=204)
     def publish_quiz(quiz_id: UUID, credentials: Bearer):
         with engine.begin() as connection:
-            authenticated(connection, credentials)
+            teaching_access(connection, credentials)
             assessment_authoring.publish_quiz(connection, quiz_id)
 
     @app.put("/api/v1/staff/assignments/{assignment_id}/draft", status_code=204)
     def save_assignment(assignment_id: UUID, body: assessment_authoring.AssignmentDraft, credentials: Bearer):
         with engine.begin() as connection:
-            authenticated(connection, credentials)
+            teaching_access(connection, credentials)
             assessment_authoring.assignment_command(connection, assignment_id, body)
 
     @app.put("/api/v1/staff/assignments/{assignment_id}/publish", status_code=204)
     def publish_assignment(assignment_id: UUID, credentials: Bearer):
         with engine.begin() as connection:
-            authenticated(connection, credentials)
+            teaching_access(connection, credentials)
             assessment_authoring.assignment_command(connection, assignment_id)
 
     @app.put("/api/v1/staff/assignments/{assignment_id}/policy", status_code=204)
     def update_assignment_policy(assignment_id: UUID, body: assessment_authoring.AssignmentPolicy, credentials: Bearer):
         with engine.begin() as connection:
-            authenticated(connection, credentials)
+            teaching_access(connection, credentials)
             assessment_authoring.set_policy(connection, assignment_id, body)
 
     @app.get("/api/v1/me/quizzes", response_model=list[quizzes.Quiz])
@@ -726,19 +858,21 @@ def create_app(
     def offline_payments(credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
-            service_access(connection, credentials, "finance")
+            finance_access(connection, credentials)
             return fees.offline_queue(connection)
 
     @app.get("/api/v1/staff/fees/offline/{payment_id}/proof", response_class=Response)
     def offline_payment_proof(payment_id: UUID, credentials: Bearer):
         with engine.begin() as connection:
-            service_access(connection, credentials, "finance")
-            return private_pdf(fees.offline_proof(connection, payment_id), f"transfer-proof-{payment_id}.pdf")
+            finance_access(connection, credentials)
+            proof = fees.offline_proof(connection, payment_id)
+            connection.execute(text("SELECT portal.audit_staff_payment_download(:id)"), {"id": payment_id})
+            return private_pdf(proof, f"transfer-proof-{payment_id}.pdf")
 
     @app.put("/api/v1/staff/fees/offline/{payment_id}/decision", status_code=204)
     def reconcile_offline_payment(payment_id: UUID, body: fees.OfflineDecision, credentials: Bearer):
         with engine.begin() as connection:
-            service_access(connection, credentials, "finance")
+            finance_access(connection, credentials)
             fees.settle(connection, payment_id, body.settled, sandbox=False, note=body.note)
 
     @app.get("/api/v1/me/documents")
@@ -826,19 +960,19 @@ def create_app(
     def attendance_drafts(credentials: Bearer, response: Response, session_id: UUID | None = None):
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
-            authenticated(connection, credentials)
+            teaching_access(connection, credentials)
             return academic_records.attendance_drafts(connection, session_id)
 
     @app.put("/api/v1/staff/attendance-drafts/{session_id}/marks/{student_id}", status_code=204)
     def save_attendance_draft(session_id: UUID, student_id: UUID, body: academic_records.DraftMark, credentials: Bearer):
         with engine.begin() as connection:
-            authenticated(connection, credentials)
+            teaching_access(connection, credentials)
             academic_records.write_attendance_draft(connection, session_id, student_id, body)
 
     @app.put("/api/v1/staff/attendance-drafts/{session_id}/publish", status_code=204)
     def publish_attendance(session_id: UUID, credentials: Bearer):
         with engine.begin() as connection:
-            authenticated(connection, credentials)
+            teaching_access(connection, credentials)
             academic_records.write_attendance_draft(connection, session_id)
 
     @app.get("/api/v1/staff/attendance")

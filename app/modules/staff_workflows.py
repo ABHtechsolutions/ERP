@@ -1,0 +1,112 @@
+"""Staff approval and inbox operations backed by atomic database transitions."""
+
+from datetime import datetime
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import HTTPException
+from pydantic import BaseModel, StringConstraints, model_validator
+from sqlalchemy import Connection, text
+
+Kind = Literal["course_publication", "result_publication", "institution_notice"]
+Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=180)]
+
+
+class ApprovalRequest(BaseModel):
+    id: UUID
+    kind: Kind
+    target: UUID | None = None
+    title: Title | None = None
+    message: Reason | None = None
+    publish_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_target(self):
+        if self.kind == "institution_notice":
+            if self.target is not None or self.title is None or self.message is None:
+                raise ValueError("Provide a title and message for an institutional notice.")
+            if self.publish_at is not None and self.publish_at.utcoffset() is None:
+                raise ValueError("Include a time zone for scheduled publication.")
+        elif self.target is None or any(x is not None for x in (self.title, self.message, self.publish_at)):
+            raise ValueError("Provide only the record ID for a course or result.")
+        return self
+
+
+class ApprovalDecision(BaseModel):
+    outcome: Literal["approved", "rejected", "changes_requested"]
+    reason: Reason
+
+
+def require_ok(outcome: str) -> None:
+    if outcome != "ok":
+        errors = {
+            "missing": (404, "Approval or record is unavailable in this workspace"),
+            "conflict": (409, "The record or approval has already changed"),
+            "invalid": (422, "Check the approval data"),
+        }
+        raise HTTPException(*errors[outcome])
+
+
+def request_approval(connection: Connection, body: ApprovalRequest) -> None:
+    require_ok(connection.scalar(text("""
+        SELECT portal.request_staff_approval(:id,:kind,:target,:title,:message,:publish_at)
+    """), body.model_dump()))
+
+
+def decide(connection: Connection, approval_id: UUID, body: ApprovalDecision) -> None:
+    require_ok(connection.scalar(text("""
+        SELECT portal.decide_staff_approval(:id,:outcome,:reason)
+    """), {"id": approval_id, **body.model_dump()}))
+
+
+def queue(connection: Connection) -> list[dict]:
+    return [dict(row) for row in connection.execute(text("SELECT * FROM portal.staff_approval_queue()")).mappings()]
+
+
+def inbox(connection: Connection) -> list[dict]:
+    return [dict(row) for row in connection.execute(text("SELECT * FROM portal.staff_inbox()")).mappings()]
+
+
+def mark_read(connection: Connection, notification_id: UUID) -> None:
+    if not connection.scalar(text("SELECT portal.read_staff_notice(:id)"), {"id": notification_id}):
+        raise HTTPException(404, "Notification not found")
+
+
+def audit(connection: Connection) -> list[dict]:
+    return [dict(row) for row in connection.execute(text("SELECT * FROM portal.staff_audit_log()")).mappings()]
+
+
+class MentorCase(BaseModel):
+    id: UUID
+    note: Reason
+    follow_up_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def require_timezone(self):
+        if self.follow_up_at is not None and self.follow_up_at.utcoffset() is None:
+            raise ValueError("Include a time zone for the follow-up.")
+        return self
+
+
+def mentees(connection: Connection) -> list[dict]:
+    return [dict(row) for row in connection.execute(text("SELECT * FROM portal.staff_mentees()")).mappings()]
+
+
+def mentor_cases(connection: Connection, student: UUID) -> list[dict]:
+    return [dict(row) for row in connection.execute(
+        text("SELECT * FROM portal.staff_mentor_cases(:id)"), {"id": student}).mappings()]
+
+
+def save_case(connection: Connection, student: UUID, body: MentorCase) -> None:
+    require_ok(connection.scalar(text("SELECT portal.save_staff_mentor_case(:id,:student,:note,:follow_up_at)"),
+                                 {"student": student, **body.model_dump()}))
+
+
+def resolve_case(connection: Connection, case: UUID) -> None:
+    require_ok(connection.scalar(text("SELECT portal.resolve_staff_mentor_case(:id)"), {"id": case}))
+
+
+def require_support_ticket(connection: Connection, ticket: UUID, *, lock: bool = False) -> None:
+    if not connection.scalar(text("SELECT portal.staff_support_ticket(:id,:lock)"), {"id": ticket, "lock": lock}):
+        raise HTTPException(404, "Ticket not found")

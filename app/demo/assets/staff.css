@@ -7,3 +7,7 @@ button { color: white; background: #17536c; cursor: pointer; }
 a { color: #17536c; }
 
 [hidden] { display: none !important; }
+
+nav { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }
+article { padding: .8rem 0; border-bottom: 1px solid #ccd8df; }
+#workflow-panel form { margin: 1rem 0; }

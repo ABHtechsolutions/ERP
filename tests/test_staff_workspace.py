@@ -1,5 +1,6 @@
 import os
 import secrets
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
@@ -65,6 +66,21 @@ def test_staff_session_has_one_active_tenant_role():
         mentor = choose(professor, "mentor").json()["access_token"]
         assert client.get(dashboard, headers=bearer(professor)).status_code == 401
         assert client.get(dashboard, headers=bearer(mentor)).json()["metrics"] == {"Assigned mentees": 1}
+        mentees_path = "/api/v1/staff/mentees"
+        [mentee] = client.get(mentees_path, headers=bearer(mentor)).json()
+        assert mentee["student_id"] == str(north_peer.student_id)
+        assert client.get(mentees_path, headers=bearer(professor)).status_code == 401
+        case = {"id": str(uuid4()), "note": "Synthetic meeting"}
+        cases = f"{mentees_path}/{north_peer.student_id}/cases"
+        assert client.post(f"{mentees_path}/{south.student_id}/cases",
+                           headers=bearer(mentor), json=case).status_code == 404
+        assert client.post(cases, headers=bearer(mentor), json=case).status_code == 204
+        assert client.post(cases, headers=bearer(mentor), json=case).status_code == 204
+        assert len(client.get(cases, headers=bearer(mentor)).json()) == 1
+        assert client.put(f"/api/v1/staff/mentor-cases/{case['id']}/resolve",
+                          headers=bearer(mentor)).status_code == 204
+        assert client.get(cases, headers=bearer(mentor)).json()[0]["resolved_at"] is not None
+
         south_token = client.post(staff_login, json={**credentials, "institution": south.institution}).json()["access_token"]
         management = choose(south_token, "management").json()["access_token"]
         assert client.get(dashboard, headers=bearer(management)).json()["metrics"]["Students"] == 2
@@ -81,4 +97,261 @@ def test_staff_session_has_one_active_tenant_role():
         assert choose(mentor, "mentor").status_code == 403
         assert client.post("/api/v1/staff/auth/logout", headers=bearer(mentor)).status_code == 204
         assert client.get(dashboard, headers=bearer(mentor)).status_code == 401
+    owner.dispose()
+
+
+def test_notice_approval_isolated_and_audited():
+    from datetime import UTC, datetime, timedelta
+
+    owner = create_engine(os.environ["PORTAL_TEST_OWNER_URL"])
+    assert owner.url.database == "student_portal_test"
+    password = secrets.token_urlsafe(24)
+    requester, manager, outsider, _ = seed(owner, "approval-" + secrets.token_hex(4), password)
+    tokens = {}
+    with owner.begin() as connection:
+        for account, name, roles in ((requester, "Requester", ("professor", "management")),
+                                     (manager, "Manager", ("management",)),
+                                     (outsider, "Outside manager", ("management",))):
+            params = {"campus": account.institution_id, "user": account.user_id,
+                      "name": name, "identifier": account.email}
+            connection.execute(text("""
+                INSERT INTO portal.staff_profiles (institution_id,user_id,full_name) VALUES (:campus,:user,:name)
+            """), params)
+            connection.execute(text("""
+                INSERT INTO portal.staff_logins (institution_id,user_id,identifier) VALUES (:campus,:user,:identifier)
+            """), params)
+            for role in roles:
+                connection.execute(text("""
+                    INSERT INTO portal.staff_role_bindings (institution_id,user_id,role) VALUES (:campus,:user,:role)
+                """), {**params, "role": role})
+    with TestClient(create_app(os.environ["PORTAL_TEST_RUNTIME_URL"], secrets.token_urlsafe(48))) as client:
+        def headers(token):
+            return {"Authorization": f"Bearer {token}"}
+
+        def select(account, role):
+            initial = tokens.get(account)
+            if initial is None:
+                initial = client.post("/api/v1/staff/auth/login", json={
+                    "institution": account.institution, "identifier": account.email, "password": password,
+                }).json()["access_token"]
+            bindings = client.get("/api/v1/staff/workspace", headers=headers(initial)).json()["roles"]
+            binding = next(item["id"] for item in bindings if item["code"] == role)
+            response = client.put("/api/v1/staff/workspace/role", headers=headers(initial), json={"binding_id": binding})
+            assert response.status_code == 200
+            tokens[account] = response.json()["access_token"]
+            return headers(tokens[account])
+
+        submitter = select(requester, "professor")
+        approver = select(manager, "management")
+        outside = select(outsider, "management")
+        student = headers(client.post("/api/v1/auth/login", json={
+            "institution": requester.institution, "identifier": requester.roll, "password": password,
+        }).json()["access_token"])
+        request_id = str(uuid4())
+        approvals = "/api/v1/staff/approvals"
+        decision = approvals + f"/{request_id}/decision"
+        inbox = "/api/v1/staff/notifications"
+        item = {"id": request_id, "kind": "institution_notice", "title": "Demo update", "message": "Synthetic message."}
+        outcome = {"outcome": "approved", "reason": "Reviewed"}
+        assert client.post(approvals, headers=submitter, json=item).status_code == 204
+        assert client.post(approvals, headers=submitter, json=item).status_code == 204
+        assert client.post(approvals, headers=submitter, json={**item, "message": "Changed"}).status_code == 409
+        assert client.get("/api/v1/me/announcements", headers=student).json() == []
+        [pending] = client.get(approvals, headers=approver).json()
+        assert pending["may_decide"]
+        [notice] = client.get(inbox, headers=approver).json()
+        assert notice["kind"] == "approval_requested"
+        assert client.get(approvals, headers=outside).json() == []
+        assert client.put(inbox + f"/{notice['id']}/read", headers=outside).status_code == 404
+        assert client.put(inbox + f"/{notice['id']}/read", headers=approver).status_code == 204
+        assert client.put(decision, headers=outside, json=outcome).status_code == 404
+        assert client.put(decision, headers=submitter, json=outcome).status_code == 403
+        requester_management = select(requester, "management")
+        assert client.put(decision, headers=requester_management, json=outcome).status_code == 404
+        assert client.put(decision, headers=approver, json=outcome).status_code == 204
+        assert client.put(decision, headers=approver, json=outcome).status_code == 204
+        assert client.put(decision, headers=approver, json={**outcome, "outcome": "rejected"}).status_code == 409
+        assert client.get(inbox, headers=requester_management).json() == []
+        submitter = select(requester, "professor")
+        assert [n["kind"] for n in client.get(inbox, headers=submitter).json()] == ["approval_decided"]
+        events = client.get("/api/v1/staff/audit", headers=approver).json()
+        assert [(e["action"], e["after_state"]) for e in events] == [("decide", "approved"), ("submit", "pending")]
+        assert client.get("/api/v1/staff/audit", headers=outside).json() == []
+        assert client.get("/api/v1/staff/audit", headers=submitter).status_code == 403
+        assert [n["kind"] for n in client.get("/api/v1/me/notifications", headers=student).json()] == ["announcement_published"]
+        assert [n["title"] for n in client.get("/api/v1/me/announcements", headers=student).json()] == ["Demo update"]
+        later = {**item, "id": str(uuid4()), "title": "Later notice",
+                 "publish_at": (datetime.now(UTC) + timedelta(days=1)).isoformat()}
+        assert client.post(approvals, headers=submitter, json=later).status_code == 204
+        assert client.put(f"{approvals}/{later['id']}/decision", headers=approver, json=outcome).status_code == 204
+        assert len(client.get("/api/v1/me/notifications", headers=student).json()) == 1
+        assert len(client.get("/api/v1/me/announcements", headers=student).json()) == 1
+    owner.dispose()
+
+
+def test_staff_teaching_course_and_result_publication():
+    from datetime import UTC, datetime, timedelta
+    from scripts.seed_demo import seed as seed_demo
+
+    owner = create_engine(os.environ["PORTAL_TEST_OWNER_URL"])
+    assert owner.url.database == "student_portal_test"
+    password = secrets.token_urlsafe(24)
+    campus = "staff-academics-" + secrets.token_hex(4)
+    seed_demo(owner, password, ((campus, "Synthetic College", ("Student One", "Student Two")),))
+    with owner.begin() as connection:
+        campus_id = connection.scalar(text("SELECT id FROM portal.institutions WHERE slug=:slug"), {"slug": campus})
+        person = connection.scalar(text("""
+            SELECT l.user_id FROM portal.student_logins l WHERE l.institution_id=:campus AND l.identifier='demo-reviewer'
+        """), {"campus": campus_id})
+        approver = connection.scalar(text("INSERT INTO portal.users(password_hash) SELECT password_hash FROM portal.users WHERE id=:id RETURNING id"),
+                                     {"id": person})
+        connection.execute(text("INSERT INTO portal.memberships(institution_id,user_id) VALUES (:campus,:user)"),
+                           {"campus": campus_id, "user": approver})
+        for user, login, roles in ((person, "demo-reviewer", ("professor","exam_cell","support","finance")),
+                                    (approver, "approver", ("management",))):
+            params = {"campus": campus_id, "user": user, "login": login}
+            connection.execute(text("""
+                INSERT INTO portal.staff_profiles(institution_id,user_id,full_name) VALUES(:campus,:user,:login)
+            """), params)
+            connection.execute(text("""
+                INSERT INTO portal.staff_logins(institution_id,user_id,identifier) VALUES(:campus,:user,:login)
+            """), params)
+            for role in roles:
+                connection.execute(text("""
+                    INSERT INTO portal.staff_role_bindings(institution_id,user_id,role) VALUES(:campus,:user,:role)
+                """), {**params, "role": role})
+        params = {"campus": campus_id, "user": person}
+        [visible_offering, other_offering] = connection.scalars(text("""
+            SELECT id FROM portal.course_offerings WHERE institution_id=:campus AND published ORDER BY id LIMIT 2
+        """), params).all()
+        student_id = connection.scalar(text("""
+            SELECT user_id FROM portal.student_logins WHERE institution_id=:campus AND identifier='cse001'
+        """), params)
+        params.update({"offering": visible_offering, "student": student_id})
+        connection.execute(text("""
+            INSERT INTO portal.staff_department_scope(institution_id,user_id,binding_id,department_id)
+              SELECT DISTINCT b.institution_id,b.user_id,b.id,c.department_id FROM portal.staff_role_bindings b
+              JOIN portal.courses c USING(institution_id) WHERE b.institution_id=:campus AND b.user_id=:user AND b.role='exam_cell'
+        """), params)
+        connection.execute(text("""
+            INSERT INTO portal.staff_offering_scope(institution_id,user_id,binding_id,offering_id)
+              SELECT institution_id,user_id,id,:offering FROM portal.staff_role_bindings
+              WHERE institution_id=:campus AND user_id=:user AND role='professor'
+        """), params)
+        new_course = connection.scalar(text("""
+            INSERT INTO portal.courses(institution_id,department_id,code,title,syllabus)
+            SELECT institution_id,department_id,'SYNTH','Synthetic Course','Synthetic syllabus'
+            FROM portal.courses WHERE institution_id=:campus ORDER BY id LIMIT 1 RETURNING id
+        """), params)
+        draft_offering = connection.scalar(text("""
+            INSERT INTO portal.course_offerings(institution_id,course_id,semester_id)
+            SELECT institution_id,:course,semester_id FROM portal.course_offerings
+              WHERE institution_id=:campus AND id=:offering RETURNING id
+        """), {**params, "course": new_course})
+        connection.execute(text("""
+            INSERT INTO portal.staff_offering_scope(institution_id,user_id,binding_id,offering_id)
+              SELECT institution_id,user_id,id,:draft FROM portal.staff_role_bindings
+              WHERE institution_id=:campus AND user_id=:user AND role='professor'
+        """), {**params, "draft": draft_offering})
+        result_id = connection.scalar(text("""
+            INSERT INTO portal.term_results(institution_id,user_id,semester_id,version,gpa_scale,sgpa)
+              SELECT institution_id,:student,semester_id,99,10,8 FROM portal.course_offerings
+              WHERE institution_id=:campus AND id=:offering RETURNING id
+        """), params)
+        connection.execute(text("""
+            INSERT INTO portal.term_result_lines(institution_id,result_id,user_id,semester_id,offering_id,
+                  course_code,course_title,internal_marks,external_marks,total_marks,grade)
+              SELECT o.institution_id,:result,:student,o.semester_id,o.id,c.code,c.title,20,60,80,'A'
+              FROM portal.course_offerings o JOIN portal.courses c
+              ON (c.institution_id,c.id)=(o.institution_id,o.course_id)
+              WHERE o.institution_id=:campus AND o.id=:offering
+        """), {**params, "result": result_id})
+        invoice = connection.scalar(text("""
+            INSERT INTO portal.fee_invoices(institution_id,user_id,reference,description,due_on,amount_paise)
+            VALUES (:campus,:student,'TEST-TRANSFER','Synthetic invoice',current_date,12500) RETURNING id
+        """), params)
+        payment = connection.scalar(text("""
+            INSERT INTO portal.fee_payments(institution_id,id,invoice_id,user_id,amount_paise,method,mode,proof)
+            VALUES (:campus,gen_random_uuid(),:invoice,:student,12500,'bank_transfer','offline',:proof) RETURNING id
+        """), {**params, "invoice": invoice, "proof": b"%PDF-1.4\n%%EOF\n"})
+        ticket_id = connection.scalar(text("""
+            INSERT INTO portal.support_tickets(institution_id,id,user_id,assignee_id,category,subject,body)
+            VALUES (:campus,gen_random_uuid(),:student,:user,'technical','Synthetic ticket','Synthetic body') RETURNING id
+        """), params)
+
+    with TestClient(create_app(os.environ["PORTAL_TEST_RUNTIME_URL"], secrets.token_urlsafe(48),
+                               demo_enabled=True)) as client:
+        def headers(token):
+            return {"Authorization": f"Bearer {token}"}
+
+        def login(identifier, *, staff=True):
+            path = "/api/v1/staff/auth/login" if staff else "/api/v1/auth/login"
+            return client.post(path, json={"institution": campus, "identifier": identifier,
+                                          "password": password}).raise_for_status().json()["access_token"]
+
+        def select(token, code):
+            roles = client.get("/api/v1/staff/workspace", headers=headers(token)).raise_for_status().json()["roles"]
+            binding_id = next(role["id"] for role in roles if role["code"] == code)
+            return client.put("/api/v1/staff/workspace/role", headers=headers(token),
+                              json={"binding_id": binding_id}).raise_for_status().json()["access_token"]
+
+        professor = select(login("demo-reviewer"), "professor")
+        management = headers(select(login("approver"), "management"))
+        student = headers(login("CSE001", staff=False))
+        legacy_staff = headers(login("demo-reviewer", staff=False))
+        assert client.get("/api/v1/staff/assessments", headers=legacy_staff).status_code == 403
+        courses = client.get("/api/v1/staff/assessments", headers=headers(professor)).raise_for_status().json()["courses"]
+        assert [row["id"] for row in courses] == [str(visible_offering)]
+        draft = {"offering_id": str(other_offering), "title": "Scoped assignment", "instructions": "Synthetic",
+                 "due_at": (datetime.now(UTC) + timedelta(days=2)).isoformat(),
+                 "maximum_marks": 20, "file_types": ["pdf"]}
+        path = f"/api/v1/staff/assignments/{uuid4()}"
+        assert client.put(path + "/draft", headers=headers(professor), json=draft).status_code == 404
+        assert client.put(path + "/draft", headers=headers(professor),
+                          json={**draft, "offering_id": str(visible_offering)}).status_code == 204
+        assert client.put(path + "/publish", headers=headers(professor)).status_code == 204
+
+        def approve(requester, kind, target):
+            request_id = str(uuid4())
+            assert client.post("/api/v1/staff/approvals", headers=headers(requester),
+                               json={"id": request_id, "kind": kind, "target": str(target)}).status_code == 204
+            assert client.put(f"/api/v1/staff/approvals/{request_id}/decision", headers=management,
+                              json={"outcome": "approved", "reason": "Verified"}).status_code == 204
+
+        approve(professor, "course_publication", draft_offering)
+        exam_cell = select(professor, "exam_cell")
+        assert client.get(f"/api/v1/me/results/{result_id}", headers=student).status_code == 404
+        stale_request = str(uuid4())
+        stale_path = f"/api/v1/staff/approvals/{stale_request}/decision"
+        assert client.post("/api/v1/staff/approvals", headers=headers(exam_cell),
+                           json={"id": stale_request, "kind": "result_publication",
+                                 "target": str(result_id)}).status_code == 204
+        with owner.begin() as connection:
+            connection.execute(text("""
+                UPDATE portal.term_result_lines SET total_marks=81
+                WHERE institution_id=:campus AND result_id=:result
+            """), {"campus": campus_id, "result": result_id})
+        assert client.put(stale_path, headers=management,
+                          json={"outcome": "approved", "reason": "Verified"}).status_code == 409
+        assert client.put(stale_path, headers=management,
+                          json={"outcome": "changes_requested", "reason": "Marks changed"}).status_code == 204
+        approve(exam_cell, "result_publication", result_id)
+        assert client.get(f"/api/v1/me/results/{result_id}", headers=student).status_code == 200
+        finance_token = select(exam_cell, "finance")
+        finance = headers(finance_token)
+        assert str(payment) in {row["id"] for row in client.get("/api/v1/staff/fees/offline", headers=finance).json()}
+        transfer = f"/api/v1/staff/fees/offline/{payment}"
+        assert client.get(transfer + "/proof", headers=management).status_code == 403
+        assert client.get(transfer + "/proof", headers=finance).content.startswith(b"%PDF")
+        assert client.put(transfer + "/decision", headers=finance,
+                          json={"settled": True, "note": "Verified synthetic transfer"}).status_code == 204
+        operator = headers(select(finance_token, "support"))
+        assert [row["id"] for row in client.get("/api/v1/staff/support", headers=operator).json()] == [str(ticket_id)]
+        assert client.get(f"/api/v1/staff/support/{ticket_id}", headers=management).status_code == 403
+        reply = {"id": str(uuid4()), "action": "resolved", "detail": "Synthetic resolution"}
+        assert client.post(f"/api/v1/staff/support/{ticket_id}/actions", headers=operator, json=reply).status_code == 200
+        inbox = client.get("/api/v1/me/notifications", headers=student).raise_for_status().json()
+        assert {"assignment_published", "result_published", "support_response", "payment_outcome"} <= {n["kind"] for n in inbox}
+        audit = client.get("/api/v1/staff/audit", headers=management).raise_for_status().json()
+        assert {"assignment", "support", "approvals", "finance"} <= {row["module"] for row in audit}
     owner.dispose()

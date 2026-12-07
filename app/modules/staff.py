@@ -119,3 +119,14 @@ def dashboard(connection: Connection, identity: auth.Identity) -> Dashboard:
     if metrics is None:
         raise auth.unauthorized()
     return Dashboard(**active.model_dump(), metrics=metrics)
+
+
+def activate(connection: Connection, identity: auth.Identity) -> Role:
+    active = workspace(connection, identity).active_role
+    if active is None:
+        raise HTTPException(403, "Select an active staff role")
+    connection.execute(text("""
+        SELECT set_config('portal.staff_session', :session, true),
+               set_config('portal.staff_version', :version, true)
+    """), {"session": str(identity.session_id), "version": str(identity.role_version)})
+    return active
