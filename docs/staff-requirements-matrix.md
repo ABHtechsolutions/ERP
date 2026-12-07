@@ -50,7 +50,7 @@ These assessments are for the local Staff release. “Working” describes the v
 | S01 | Partial | Local Staff email/ID sign-in and role sessions. Staff recovery and MFA/SSO remain open. |
 | S02 | Working | Active-role workspace, stale-token checks, and role revocation covered by the Staff integration tests. |
 | S03–S06 | Partial | Role scopes, invitations, and management decisions are implemented for current workflows. Management operational counts and pageable queues are verified; broader permissions and reports remain open. |
-| S07–S08 | Partial | Assigned mentees, attendance summaries, and private follow-ups are available. Student 360, risk policy, and guardian communication remain open. |
+| S07–S08 | Partial | Mentors can view academic profiles for assigned mentees, see attendance and overdue-work risk, and schedule private follow-ups. Management can configure the overdue-work threshold. Additional profile fields, proactive alerts, and guardian communication remain open. |
 | S09 | Partial | Scoped staff assignments work. The full teaching dashboard remains open. |
 | S10 | Working | Staff submit syllabus, unit, lesson, media, and material edits. Independent authorized approval publishes the change through Student enrollment visibility. |
 | S11 | Partial | Published attendance corrections are scoped, recorded with before/after data, and reject stale writes. Bulk marking and configurable risk alerts remain open. |

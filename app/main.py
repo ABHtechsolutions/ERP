@@ -295,6 +295,35 @@ def create_app(
             active_staff(connection, credentials, ("mentor",))
             return staff_workflows.mentees(connection)
 
+    @app.get("/api/v1/staff/mentees/{student_id}/academic-profile")
+    def mentor_academic_profile(student_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("mentor",))
+            profile = connection.scalar(text("SELECT portal.mentee_academic_profile(:student)"),
+                                        {"student": student_id})
+            if profile is None:
+                raise HTTPException(404, "Student is unavailable in your mentor workspace")
+            return profile
+
+    @app.get("/api/v1/staff/management/mentor-policy", response_model=staff_operations.MentorRiskPolicy)
+    def mentor_risk_policy(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            policy = connection.execute(text("SELECT * FROM portal.mentor_risk_policy()")).mappings().one_or_none()
+            if policy is None:
+                raise HTTPException(403, "Management role is required")
+            return dict(policy)
+
+    @app.put("/api/v1/staff/management/mentor-policy", status_code=204)
+    def save_mentor_risk_policy(body: staff_operations.MentorRiskPolicy, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            if not connection.scalar(text("SELECT portal.set_mentor_risk_policy(:threshold)"),
+                                     {"threshold": body.overdue_threshold}):
+                raise HTTPException(403, "Management role is required")
+
     @app.get("/api/v1/staff/mentees/{student_id}/cases")
     def staff_mentor_cases(student_id: UUID, credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"

@@ -111,6 +111,7 @@ function render(data) {
     }
     if (role === "management") {
       addTool("Operations queues", "See open work across campus teams", managementWork);
+      addTool("Mentor risk policy", "Set the overdue assignment threshold", mentorRiskPolicy);
       addTool("Audit log", "Review recorded staff activity", auditPanel);
     }
     if (role === "academic_coordinator") addTool("Timetable and faculty", "Allocate faculty and schedule classes", coordinatorPanel);
@@ -365,6 +366,7 @@ async function menteesPanel() {
     const card = element("article");
     card.append(element("h4", student.full_name),
       element("p", student.attendance_percent == null ? "No published attendance." : "Attendance: " + student.attendance_percent + "%"),
+      button("Student 360", () => mentorProfile(student)),
       button("Follow-ups (" + student.open_follow_ups + " open)", () => mentorCases(student)));
     panel.append(card);
   }
@@ -374,13 +376,17 @@ async function mentorCases(student) {
   const path = "/mentees/" + student.student_id + "/cases";
   const cases = await api(path);
   panel.replaceChildren(element("h3", student.full_name), button("Back to mentees", menteesPanel),
-    form("Add follow-up", [field("Counseling note", "note", "textarea")], async (data) => {
-      await api(path, "POST", { ...data, id: crypto.randomUUID() });
+    form("Add follow-up", [
+      field("Counseling note", "note", "textarea"), fillField("Follow-up date and time", "follow_up_at", "", "datetime-local", false),
+    ], async (data) => {
+      await api(path, "POST", {note:data.note,id:crypto.randomUUID(),
+        follow_up_at:data.follow_up_at ? new Date(data.follow_up_at).toISOString() : null});
       await mentorCases(student);
     }));
   for (const item of cases) {
     const card = element("article");
     card.append(element("p", item.note));
+    if (item.follow_up_at) card.append(element("p", "Scheduled: " + new Date(item.follow_up_at).toLocaleString()));
     if (item.resolved_at) card.append(element("p", "Resolved"));
     else card.append(button("Resolve", async () => {
       await api("/mentor-cases/" + item.id + "/resolve", "PUT");
@@ -1365,4 +1371,40 @@ async function managementWorkList(category, offset = 0) {
   }
   if (offset > 0) panel.append(button("Previous page", () => managementWorkList(category, Math.max(0, offset - 25))));
   if (offset + items.length < total) panel.append(button("Next page", () => managementWorkList(category, offset + 25)));
+}
+
+async function mentorProfile(student) {
+  const data = await api("/mentees/" + student.student_id + "/academic-profile");
+  panel.replaceChildren(element("h3", data.name),
+    element("p", data.roll_number + " · " + data.program + " · Semester " + data.semester),
+    button("Back to mentees", menteesPanel), button("Private follow-ups", () => mentorCases(student)));
+  const summary = element("article");
+  summary.append(element("h4", "Academic overview"),
+    element("p", data.attendance_percent == null ? "No published attendance." : "Attendance: " + data.attendance_percent + "%"),
+    element("p", "Overdue assignments without a submission: " + data.overdue_assignments));
+  if (data.attendance_risk) summary.append(element("p", "Attendance is below the institutional threshold."));
+  if (data.assignment_risk) summary.append(element("p", "Overdue work meets the configured alert threshold."));
+  if (data.latest_result) {
+    const row = data.latest_result;
+    summary.append(element("p", "Latest published result: " + row.term +
+      (row.sgpa == null ? "" : " · SGPA " + row.sgpa)));
+  }
+  panel.append(summary);
+  const courses = element("article");
+  courses.append(element("h4", "Published course enrollments"));
+  if (!data.courses.length) courses.append(element("p", "No published course enrollments."));
+  for (const course of data.courses) courses.append(element("p", course.code + " · " + course.title + " · " + course.term));
+  panel.append(courses);
+}
+
+async function mentorRiskPolicy() {
+  const policy = await api("/management/mentor-policy");
+  const threshold = fillField("Overdue assignments needed for an alert (blank disables)", "overdue_threshold",
+    policy.overdue_threshold, "number", false);
+  panel.replaceChildren(element("h3", "Mentor risk policy"), form("Save risk policy", [threshold], async data => {
+    await api("/management/mentor-policy", "PUT", {
+      overdue_threshold: data.overdue_threshold === "" ? null : Number(data.overdue_threshold),
+    });
+    await mentorRiskPolicy();
+  }));
 }

@@ -132,3 +132,7 @@ class CoordinatedClass(BaseModel):
         if self.ends_at <= self.starts_at:
             raise ValueError("The class must end after it starts.")
         return self
+
+
+class MentorRiskPolicy(BaseModel):
+    overdue_threshold: Annotated[int, Field(strict=True, ge=1, le=1000)] | None

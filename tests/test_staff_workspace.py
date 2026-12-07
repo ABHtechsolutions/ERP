@@ -68,6 +68,13 @@ def test_staff_session_has_one_active_tenant_role():
         assert client.get(dashboard, headers=bearer(mentor)).json()["metrics"] == {"Assigned mentees": 1}
         mentees_path = "/api/v1/staff/mentees"
         [mentee] = client.get(mentees_path, headers=bearer(mentor)).json()
+        profile_path = f"{mentees_path}/{north_peer.student_id}/academic-profile"
+        profile = client.get(profile_path, headers=bearer(mentor)).raise_for_status().json()
+        assert profile["id"] == str(north_peer.student_id) and profile["program"]
+        assert "email" not in profile and "mobile" not in profile and not profile["assignment_risk"]
+        assert client.get(f"{mentees_path}/{south.student_id}/academic-profile", headers=bearer(mentor)).status_code == 404
+        assert client.put("/api/v1/staff/management/mentor-policy", headers=bearer(mentor),
+                          json={"overdue_threshold": 1}).status_code == 403
         assert mentee["student_id"] == str(north_peer.student_id)
         assert client.get(mentees_path, headers=bearer(professor)).status_code == 401
         case = {"id": str(uuid4()), "note": "Synthetic meeting"}
@@ -84,6 +91,16 @@ def test_staff_session_has_one_active_tenant_role():
         south_token = client.post(staff_login, json={**credentials, "institution": south.institution}).json()["access_token"]
         management = choose(south_token, "management").json()["access_token"]
         assert client.get(dashboard, headers=bearer(management)).json()["metrics"]["Students"] == 2
+
+        policy = "/api/v1/staff/management/mentor-policy"
+        management_headers = bearer(management)
+        assert client.get(policy, headers=management_headers).json() == {"overdue_threshold": None}
+        assert client.put(policy, headers=management_headers,
+                          json={"overdue_threshold": 3}).status_code == 204
+        assert client.get(policy, headers=management_headers).json() == {"overdue_threshold": 3}
+        assert client.put(policy, headers=management_headers,
+                          json={"overdue_threshold": None}).status_code == 204
+        assert client.get(policy, headers=management_headers).json() == {"overdue_threshold": None}
 
         rotated = client.post("/api/v1/staff/auth/refresh",
                               json={"refresh_token": tokens["refresh_token"]})
