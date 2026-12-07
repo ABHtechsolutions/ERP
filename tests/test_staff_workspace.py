@@ -228,6 +228,14 @@ def test_staff_session_has_one_active_tenant_role(tmp_path):
 
         policy = "/api/v1/staff/management/mentor-policy"
         management_headers = bearer(management)
+        analytics = "/api/v1/staff/management/analytics"
+        assert client.get(analytics, headers=management_headers).json()["summary"]["students_at_risk"] == 0
+        assert client.get(analytics + "/risk", headers=management_headers).json()["items"] == []
+        with owner.connect() as connection:
+            north_program = connection.scalar(text("SELECT program_id FROM portal.students WHERE id=:student"),
+                                              {"student": north_peer.student_id})
+        assert client.get(analytics + "/students", headers=management_headers,
+                          params={"group": str(north_program)}).json()["items"] == []
         assert client.get(policy, headers=management_headers).json() == {"overdue_threshold": None}
         assert client.put(policy, headers=management_headers,
                           json={"overdue_threshold": 3}).status_code == 204

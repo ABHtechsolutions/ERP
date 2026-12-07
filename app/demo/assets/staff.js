@@ -122,6 +122,7 @@ function render(data) {
       addTool("Hostel and transport", "Rooms, routes, and allocations", () => logisticsPanel(role));
     }
     if (role === "management") {
+      addTool("Management analytics", "Campus metrics, breakdowns, and CSV reports", managementAnalyticsPanel);
       addTool("Operations queues", "See open work across campus teams", managementWork);
       addTool("Guardian authorizations", "Register or revoke approved contact", guardianAuthorizations);
       addTool("Mentor risk policy", "Set the overdue assignment threshold", mentorRiskPolicy);
@@ -1392,6 +1393,132 @@ const managementQueueLabels = {
   payments: "Offline payments awaiting Finance",
   support: "Open support tickets",
 };
+
+function reportMoney(value) {
+  if (value == null) return "—";
+  const paise = BigInt(value);
+  const units = (paise < 0n ? -paise : paise).toString().padStart(3, "0");
+  const rupees = new Intl.NumberFormat("en-IN").format(BigInt(units.slice(0, -2)));
+  return (paise < 0n ? "−" : "") + "₹" + rupees + "." + units.slice(-2);
+}
+
+async function managementAnalyticsPanel() {
+  const {summary, reports} = await api("/management/analytics");
+  panel.replaceChildren(element("h3", "Management analytics"));
+  const overviewCards = element("section");
+  overviewCards.className = "analytics-grid";
+  for (const [label, value, open] of [
+    ["Active applications", summary.active_applications, () => managementReport("admissions")],
+    ["Students with open mentor risks", summary.students_at_risk, () => managementReport("risk")],
+    ["Overdue fees", reportMoney(summary.overdue_paise), () => managementReport("fees")],
+    ["Open operations items", summary.open_operations, managementWork],
+  ]) {
+    const card = element("article");
+    card.append(element("h4", label), element("p", String(value)), button("View breakdown", open));
+    overviewCards.append(card);
+  }
+  const reportCards = element("section");
+  reportCards.className = "analytics-grid";
+  for (const report of reports) {
+    const card = element("article");
+    card.append(element("h4", report.title), button("Open report", () => managementReport(report.topic)));
+    reportCards.append(card);
+  }
+  panel.append(overviewCards, element("h4", "Reports"), reportCards);
+}
+
+const feeAgingLabels = {
+  settled: "Settled", current: "Not yet overdue", overdue_1_30: "1–30 days overdue",
+  overdue_31_60: "31–60 days overdue", overdue_61_plus: "61+ days overdue",
+};
+
+function managementReportLabel(topic, row, grouping) {
+  if (topic === "fees" && grouping === "Payment status") return feeAgingLabels[row.group_key] || row.label;
+  if (["Current stage", "Role"].includes(grouping)) return labelFor(row.label);
+  return row.label;
+}
+
+function monthlyActivityChart(items) {
+  const section = element("section");
+  const options = choices("Show monthly trend", "series", [
+    ["applications_created", "Applications created"],
+    ["student_records_created", "Student records created"],
+  ]);
+  const series = options.querySelector("select");
+  const chart = element("div");
+  chart.className = "activity-chart";
+  const draw = () => {
+    const values = items.map(item => item.metrics[series.value]);
+    const maximum = Math.max(1, ...values);
+    chart.replaceChildren();
+    for (const [index, item] of items.entries()) {
+      const row = element("div");
+      const bar = element("meter");
+      bar.max = maximum;
+      bar.value = values[index];
+      bar.setAttribute("aria-label", item.label + " " + series.selectedOptions[0].textContent);
+      row.append(element("span", item.label), bar, element("span", String(values[index])));
+      chart.append(row);
+    }
+  };
+  series.addEventListener("change", draw);
+  draw();
+  section.append(options, chart);
+  return section;
+}
+
+async function managementReport(topic, group = null, selectedLabel = null, offset = 0) {
+  const path = "/management/analytics/" + topic;
+  const params = new URLSearchParams({offset});
+  const exportParams = new URLSearchParams();
+  if (group !== null) {
+    params.set("group", group);
+    exportParams.set("group", group);
+  }
+  const view = await api(path + "?" + params);
+  panel.replaceChildren(element("h3", view.title),
+    button("All reports", managementAnalyticsPanel),
+    button("Export CSV", () => downloadStaffFile(path + "/export?" + exportParams, "management-" + topic + ".csv")));
+  if (group !== null) panel.append(button("Back to breakdown", () => managementReport(topic)),
+    element("h4", selectedLabel));
+  if (!view.items.length) {
+    panel.append(element("p", "No records in this breakdown."));
+    return;
+  }
+  if (topic === "activity") panel.append(monthlyActivityChart(view.items));
+  const wrapper = element("div");
+  wrapper.className = "analytics-table";
+  const table = element("table");
+  const head = table.createTHead().insertRow();
+  for (const label of [view.grouping, ...view.fields.map(field => field.label.replace(" (paise)", "")),
+    ...(view.drilldown ? ["Breakdown"] : [])]) {
+    const heading = element("th", label);
+    heading.scope = "col";
+    head.append(heading);
+  }
+  const body = table.createTBody();
+  for (const item of view.items) {
+    const row = body.insertRow();
+    const label = managementReportLabel(topic, item, view.grouping);
+    const heading = element("th", label);
+    heading.scope = "row";
+    row.append(heading);
+    for (const {key} of view.fields) {
+      const value = item.metrics[key];
+      row.insertCell().textContent = key.endsWith("_paise") ? reportMoney(value) : value ?? "—";
+    }
+    if (view.drilldown) {
+      row.insertCell().append(button("By " + view.drilldown.toLowerCase(),
+        () => managementReport(topic, item.group_key, label)));
+    }
+  }
+  wrapper.append(table);
+  panel.append(wrapper, element("p", (offset + 1) + "–" + (offset + view.items.length) + " of " + view.total));
+  if (offset > 0) panel.append(button("Previous page",
+    () => managementReport(topic, group, selectedLabel, Math.max(0, offset - 25))));
+  if (offset + view.items.length < view.total) panel.append(button("Next page",
+    () => managementReport(topic, group, selectedLabel, offset + 25)));
+}
 
 async function managementWork() {
   const counters = await api("/management/work");

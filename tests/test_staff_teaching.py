@@ -1,5 +1,7 @@
+import csv
 import os
 import secrets
+from io import StringIO
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -37,6 +39,15 @@ def test_curriculum_attendance_and_course_discussions():
               WHERE institution_id=:campus AND user_id=:faculty AND role='professor'
         """), {"offering":offering,"campus":institution,"faculty":faculty})
 
+        connection.execute(text("""
+            INSERT INTO portal.programs(institution_id,code,name) VALUES(:campus,'=1+1','Synthetic formula label')
+        """), {"campus": institution})
+        connection.execute(text("""
+            INSERT INTO portal.admissions(institution_id,id,counselor_id,program_id,full_name,email,source)
+            SELECT :campus,:id,:counselor,program_id,'Synthetic Applicant','analytics@example.test','walk-in'
+            FROM portal.students WHERE institution_id=:campus AND roll_number='CSE001'
+        """), {"campus": institution, "id": uuid4(), "counselor": faculty})
+
         session_id = connection.scalar(text("""
             INSERT INTO portal.class_sessions(institution_id,offering_id,reference,title,starts_at,ends_at,published)
             VALUES(:campus,:offering,'BULK-TEST','Bulk attendance workshop',
@@ -64,6 +75,49 @@ def test_curriculum_attendance_and_course_discussions():
         outside=login("other","professor")
         student=login("CSE001")
         manager=login("manager","management")
+        analytics = "/api/v1/staff/management/analytics"
+        assert client.get(analytics, headers=teacher).status_code == 403
+        assert client.get(analytics + "/sales", headers=manager).status_code == 422
+        overview = client.get(analytics, headers=manager).raise_for_status()
+        assert overview.headers["cache-control"] == "no-store"
+        assert overview.json()["summary"]["active_applications"] == 1
+        assert overview.json()["summary"]["students_at_risk"] == 0
+        reports = {}
+        for report in overview.json()["reports"]:
+            topic = report["topic"]
+            response = client.get(f"{analytics}/{topic}", headers=manager).raise_for_status()
+            reports[topic] = response.json()["items"]
+            assert client.get(f"{analytics}/{topic}/export", headers=head).status_code == 403
+            exported = client.get(f"{analytics}/{topic}/export", headers=manager).raise_for_status()
+            assert exported.headers["cache-control"] == "no-store"
+            rows = list(csv.reader(StringIO(exported.text)))
+            assert len(rows) == response.json()["total"] + 1
+            assert "Synthetic Applicant" not in exported.text and "analytics@example.test" not in exported.text
+        assert len(reports["activity"]) == 12
+        assert sum(row["metrics"]["students"] for row in reports["students"]) == 2
+        assert reports["admissions"][0]["metrics"] == {"applications": 1}
+        partial_page = client.get(analytics + "/students", headers=manager, params={"limit": 1}).json()
+        assert partial_page["total"] == 2 and len(partial_page["items"]) == 1
+        later_page = client.get(analytics + "/students", headers=manager, params={"limit": 1, "offset": 1}).json()
+        assert later_page["items"][0]["group_key"] != partial_page["items"][0]["group_key"]
+        program = next(row for row in reports["students"] if row["metrics"]["students"])
+        detail = client.get(analytics + "/students", headers=manager,
+                            params={"group": program["group_key"]}).raise_for_status().json()
+        assert detail["grouping"] == "Semester" and detail["items"][0]["metrics"]["students"] == 2
+        assert client.get(analytics + "/students", headers=manager,
+                          params={"group": str(uuid4())}).json()["items"] == []
+        assert client.get(analytics + "/students", headers=manager, params={"group": "' OR 1=1"}).json()["items"] == []
+        assert client.get(analytics + "/staffing", headers=manager, params={"group": "professor"}).status_code == 422
+        assert client.get(analytics + "/students/export", headers=manager).text.splitlines()[1].startswith("'=1+1")
+        teaching_groups = client.get(analytics + "/teaching", headers=manager, params={"group": str(dept)}).json()
+        assert sum(row["metrics"]["published_offerings"] for row in teaching_groups["items"]) >= 1
+        fee_report = reports["fees"]
+        assert fee_report and all(isinstance(row["metrics"]["outstanding_paise"], str) for row in fee_report)
+        for topic in ("fees", "results", "admissions"):
+            for row in reports[topic]:
+                breakdown = client.get(f"{analytics}/{topic}", headers=manager,
+                                       params={"group": row["group_key"]}).raise_for_status().json()
+                assert breakdown["items"] and breakdown["grouping"] == "Program"
         dashboard_path = "/api/v1/staff/faculty-dashboard"
         [view] = client.get(dashboard_path, headers=teacher).raise_for_status().json()
         assert view["offering_id"] == str(offering) and view["enrolled"] == 2

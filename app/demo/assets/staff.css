@@ -318,3 +318,52 @@ body:not(.staff-page) #result { margin-top: 12px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; }
 }
+
+.analytics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+  gap: 12px;
+  margin-block: 12px;
+}
+
+.analytics-table {
+  margin-block: 14px;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.analytics-table table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.analytics-table th,
+.analytics-table td {
+  border-bottom: 1px solid var(--line);
+  padding: 10px;
+  vertical-align: middle;
+}
+
+.analytics-table td {
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-chart {
+  display: grid;
+  gap: 4px;
+  max-width: 580px;
+  margin-block: 12px 18px;
+}
+
+.activity-chart div {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(3rem, 1fr) max-content;
+  align-items: center;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-chart meter {
+  width: 100%;
+}

@@ -21,7 +21,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import make_engine, set_identity
-from app.modules import academic_records, account_setup, admissions, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, notifications, quizzes, staff, staff_accounts, staff_exams, staff_finance, staff_marks, staff_operations, staff_teaching, staff_workflows, student_documents, student_services, students, support
+from app.modules import academic_records, account_setup, admissions, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, management_analytics, notifications, quizzes, staff, staff_accounts, staff_exams, staff_finance, staff_marks, staff_operations, staff_teaching, staff_workflows, student_documents, student_services, students, support
 
 bearer = HTTPBearer(auto_error=False)
 Bearer = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
@@ -1536,6 +1536,34 @@ def create_app(
             active_staff(connection, credentials, discussion_roles)
             staff_operations.run(connection, "SELECT portal.moderate_discussion(:ticket,:id,:action,:message)",
                                  {"ticket": ticket_id, **body.model_dump()})
+
+    @app.get("/api/v1/staff/management/analytics")
+    def management_overview(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            summary = connection.scalar(text("SELECT portal.management_analytics_summary()"))
+        return {
+            "summary": summary,
+            "reports": [{"topic": topic, "title": report[0]} for topic, report in management_analytics.REPORTS.items()],
+        }
+
+    @app.get("/api/v1/staff/management/analytics/{topic}")
+    def management_report(topic: management_analytics.Topic, credentials: Bearer, response: Response,
+                          group: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+                          limit: Annotated[int, Query(ge=1, le=100)] = 25,
+                          offset: Annotated[int, Query(ge=0)] = 0):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return management_analytics.page(connection, topic, group, limit, offset)
+
+    @app.get("/api/v1/staff/management/analytics/{topic}/export")
+    def export_management_report(topic: management_analytics.Topic, credentials: Bearer,
+                                 group: Annotated[str | None, Query(min_length=1, max_length=64)] = None):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return management_analytics.export(connection, topic, group)
 
     @app.get("/api/v1/staff/management/work")
     def management_work_counts(credentials: Bearer, response: Response):

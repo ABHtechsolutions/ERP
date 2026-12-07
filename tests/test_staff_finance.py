@@ -108,6 +108,15 @@ def test_invoice_concession_refund_and_shared_balance():
                           json={"reference":"SYNTH-REFUND-002"}).status_code==409
         [row] = client.get("/api/v1/me/fees",headers=student).raise_for_status().json()["invoices"]
         assert (row["paid_paise"],row["refunds_paise"],row["outstanding_paise"])==(50000,30000,30000)
+        analytics = "/api/v1/staff/management/analytics"
+        [fee_group] = client.get(analytics + "/fees", headers=manager).raise_for_status().json()["items"]
+        assert fee_group["group_key"] == "overdue_1_30"
+        assert fee_group["metrics"] == {
+            "invoices": 1, "face_paise": "100000", "credits_paise": "20000",
+            "refunds_paise": "30000", "net_paid_paise": "50000", "outstanding_paise": "30000",
+        }
+        assert client.get(analytics, headers=manager).json()["summary"]["overdue_paise"] == "30000"
+        assert client.get(analytics + "/fees", headers=foreign_manager).json()["items"] == []
         student_notes = client.get("/api/v1/me/notifications",headers=student).json()
         kinds = [note["kind"] for note in student_notes]
         for kind in ("fee_invoice_issued","fee_due","fee_adjusted","fee_refund_recorded"):
