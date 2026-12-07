@@ -128,3 +128,12 @@ In the Staff demo, select **Admissions** to create leads, record pipeline stages
 Use the **Finance** role to upload the admission transfer proof and verify it in Payment review. An admissions counselor can then enroll the applicant in the published offerings configured for the selected program and generate a Student activation code. The applicant uses the same Applicant page to activate their account and set a password. Offer and activation codes are delivered manually in the synthetic demo.
 
 In **User Administration**, invite Staff with an operational role. The recipient uses the Applicant page to set a Staff password with their invitation ID and code. A user administrator must verify and activate the accepted account first. Role revocation and deactivation revoke Staff sessions. Management and user administration privileges require separate provisioning.
+
+
+### Staff leave, payroll inputs, hostel, transport and timetable
+
+Use the demo Employee account to request leave in **My leave**, then switch to the separate Staff account with the HR role to review it. HR can submit allowances, deductions, overtime and approved unpaid leave as payroll inputs. Use the separate Management account to review these inputs. Payroll input approval does not run payroll, calculate statutory balances or issue a payment.
+
+The **Hostel and transport** workspace manages room and route inventory, ordered route stops, capacity and dated allocations. Start dates are inclusive and departure dates are exclusive. Paid allocations create invoices in the shared fee ledger, and students can see their assignments under **Fees and payments → Hostel and transport**. Releasing an allocation restores availability on the departure date and keeps the existing invoice and payment history. Fee adjustments and refunds are separate finance workflows.
+
+The **Academic Coordination** role allocates faculty and creates or publishes timetable entries for authorized departments. Published updates appear in the Student timetable and inbox. Overlapping published classes and exam room conflicts are rejected. Attendance already published for a class prevents timetable edits to that record.

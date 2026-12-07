@@ -34,8 +34,17 @@ function render(data) {
   nav.replaceChildren();
   panel.replaceChildren();
   if (data.active_role) {
-    nav.append(button("Approvals", approvalPanel), button("Notifications", inboxPanel));
+    nav.append(button("Approvals", approvalPanel), button("Notifications", inboxPanel),
+      button("My leave", () => leavePanel(false)));
+    if (data.active_role.code === "hr") nav.append(button("Leave review", () => leavePanel(true)));
+    if (["hr", "management"].includes(data.active_role.code)) {
+      nav.append(button("Payroll inputs", () => payrollPanel(data.active_role.code)));
+    }
+    if (["hostel_transport", "management"].includes(data.active_role.code)) {
+      nav.append(button("Hostel and transport", () => logisticsPanel(data.active_role.code)));
+    }
     if (data.active_role.code === "management") nav.append(button("Audit log", auditPanel));
+    if (data.active_role.code === "academic_coordinator") nav.append(button("Timetable and faculty", coordinatorPanel));
     if (["admissions", "management", "finance"].includes(data.active_role.code)) {
       nav.append(button("Admissions", () => admissionsPanel(data.active_role.code)));
     }
@@ -209,8 +218,14 @@ async function inboxPanel() {
   if (!notices.length) panel.append(element("p", "No notifications."));
   for (const item of notices) {
     const card = element("article");
-    card.append(element("p", item.kind === "approval_requested" ? "Approval requested" : "Approval decision available"),
-      button("View approvals", approvalPanel));
+    const routes = {
+      approval_requested: ["Approval requested", "View approvals", approvalPanel],
+      approval_decided: ["Approval decision available", "View approvals", approvalPanel],
+      hr_leave_decided: ["Leave decision available", "View my leave", () => leavePanel(false)],
+      payroll_input_reviewed: ["Payroll input reviewed", "View payroll inputs", () => payrollPanel("hr")],
+    };
+    const [title, actionLabel, open] = routes[item.kind];
+    card.append(element("p", title), button(actionLabel, open));
     if (!item.read_at) card.append(button("Mark read", async () => {
       await api("/notifications/" + item.id + "/read", "PUT");
       await inboxPanel();
@@ -522,5 +537,265 @@ async function staffAccountsPanel() {
       }));
     }
     panel.append(card);
+  }
+}
+
+async function leavePanel(review) {
+  const path = "/hr/leave";
+  const records = await api(path + (review ? "?for_review=true" : ""));
+  panel.replaceChildren(element("h3", review ? "Leave review" : "My leave"));
+  if (!review) {
+    panel.append(form("Submit leave request", [
+      choices("Leave type", "kind", [["annual", "Annual"], ["sick", "Sick"], ["personal", "Personal"], ["unpaid", "Unpaid"]]),
+      field("First day", "start_on", "date"), field("Last day", "end_on", "date"), field("Reason", "reason", "textarea"),
+    ], async (data) => {
+      await api(path, "POST", { ...data, id: crypto.randomUUID() });
+      await leavePanel(false);
+    }));
+  }
+  if (!records.length) panel.append(element("p", "No leave requests."));
+  for (const record of records) {
+    const card = element("article");
+    card.append(element("h4", review ? record.employee : labelFor(record.kind)),
+      element("p", [labelFor(record.kind), record.start_on + " to " + record.end_on, labelFor(record.status)].join(" · ")),
+      element("p", record.reason));
+    if (record.decision_reason) card.append(element("p", record.decision_reason));
+    if (record.status === "pending") {
+      const fields = review ? [choices("Decision", "outcome", [["approved", "Approve"], ["rejected", "Reject"]])] : [];
+      fields.push(field("Reason", "reason"));
+      card.append(form(review ? "Save decision" : "Withdraw request", fields, async (data) => {
+        await api(path + "/" + record.id + "/decision", "PUT", {
+          outcome: review ? data.outcome : "withdrawn", reason: data.reason,
+        });
+        await leavePanel(review);
+      }));
+    }
+    panel.append(card);
+  }
+}
+
+function formatStaffMoney(paise) {
+  return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(paise / 100);
+}
+
+async function payrollPanel(role, month = new Date().toISOString().slice(0, 7)) {
+  const path = "/hr/payroll";
+  const records = await api(path + "?period=" + month + "-01");
+  const monthField = field("Payroll month", "month", "month");
+  monthField.querySelector("input").value = month;
+  panel.replaceChildren(element("h3", "Payroll inputs"),
+    form("View month", [monthField], data => payrollPanel(role, data.month)));
+  if (role === "hr") {
+    const employees = await api("/hr/employees");
+    const leave = await api("/hr/leave?for_review=true");
+    const eligible = leave.filter(item => item.kind === "unpaid" && item.status === "approved");
+    if (employees.length) {
+      panel.append(form("Submit payroll input", [
+        choices("Employee", "employee_id", employees.map(item => [item.id, item.full_name])),
+        choices("Input type", "kind", [["allowance","Allowance"],["deduction","Deduction"],
+          ["overtime","Overtime"],["unpaid_leave","Unpaid leave"]]),
+        field("Amount in rupees", "amount", "number"), field("Note", "note", "textarea"),
+        choices("Approved unpaid leave (if applicable)", "leave_id",
+          [["", "None"], ...eligible.map(l => [l.id, l.employee + " · " + l.start_on])]),
+      ], async (data) => {
+        await api(path, "POST", {
+          id: crypto.randomUUID(), employee_id: data.employee_id, period: month + "-01",
+          kind: data.kind, amount_paise: Math.round(Number(data.amount) * 100),
+          note: data.note, leave_id: data.leave_id || null,
+        });
+        await payrollPanel(role, month);
+      }));
+    }
+  }
+  if (!records.length) panel.append(element("p", "No payroll inputs for this month."));
+  for (const row of records) {
+    const card = element("article");
+    card.append(element("h4", row.employee),
+      element("p", [labelFor(row.kind), formatStaffMoney(row.amount_paise), labelFor(row.status)].join(" · ")),
+      element("p", row.note));
+    if (row.review_note) card.append(element("p", row.review_note));
+    if (row.may_review) {
+      card.append(form("Save payroll review", [
+        choices("Decision", "outcome", [["approved", "Approve"], ["rejected", "Reject"]]),
+        field("Reason", "reason"),
+      ], async (data) => {
+        await api(path + "/" + row.id + "/decision", "PUT", data);
+        await payrollPanel(role, month);
+      }));
+    }
+    panel.append(card);
+  }
+}
+
+function resourceFields(resource = {}) {
+  const stops = field("Route stops, one per line", "stops", "textarea");
+  const input = stops.querySelector("textarea");
+  input.required = false;
+  input.value = (resource.stops || []).join("\n");
+  const fields = [
+    choices("Resource type", "kind", [["hostel","Hostel room"],["transport","Transport route"]]),
+    field("Code", "code"), field("Name", "title"), field("Capacity", "capacity", "number"),
+    field("Fee per booking in rupees", "fee", "number"), stops,
+    choices("Availability", "active", [["true","Active"],["false","Inactive"]]),
+  ];
+  const values = { ...resource, fee: resource.fee_paise == null ? "" : resource.fee_paise / 100,
+    active: String(resource.active ?? true) };
+  for (const wrapper of fields) {
+    const control = wrapper.querySelector("input,select");
+    if (control && values[control.name] !== undefined) control.value = values[control.name];
+  }
+  return fields;
+}
+
+async function saveResource(id, data) {
+  await api("/logistics/resources/" + id, "PUT", {
+    code: data.code, title: data.title, kind: data.kind, active: data.active === "true",
+    capacity: Number(data.capacity), fee_paise: Math.round(Number(data.fee) * 100),
+    stops: data.stops.split("\n").map(line => line.trim()).filter(Boolean),
+  });
+}
+
+async function logisticsPanel(role) {
+  const resources = await api("/logistics/resources");
+  panel.replaceChildren(element("h3", "Hostel and transport"));
+  if (role === "hostel_transport") {
+    panel.append(form("Add room or route", resourceFields(), async (data) => {
+      await saveResource(crypto.randomUUID(), data);
+      await logisticsPanel(role);
+    }));
+  }
+  if (!resources.length) panel.append(element("p", "No rooms or routes configured."));
+  for (const resource of resources) {
+    const card = element("article");
+    card.append(element("h4", resource.code + " · " + resource.title),
+      element("p", (resource.active ? "Active" : "Inactive") + " · " + resource.occupied_today + "/" + resource.capacity + " occupied today"),
+      button("View allocations", () => logisticsResourcePanel(role, resource)));
+    panel.append(card);
+  }
+}
+
+async function logisticsResourcePanel(role, resource, search = "") {
+  const path = "/logistics/allocations";
+  const rows = await api(path + "?resource_id=" + resource.id);
+  panel.replaceChildren(element("h3", resource.title), button("Back to rooms and routes", () => logisticsPanel(role)));
+  if (role === "hostel_transport") {
+    panel.append(form("Save room or route", resourceFields(resource), async (data) => {
+      await saveResource(resource.id, data);
+      await logisticsPanel(role);
+    }));
+    if (resource.active) {
+      panel.append(form("Find student", [field("Student name or roll number", "term")],
+        data => logisticsResourcePanel(role, resource, data.term)));
+      if (search) {
+        const students = await api("/logistics/students?term=" + encodeURIComponent(search));
+        if (students.length) {
+          const fields = [
+            choices("Student", "student_id", students.map(s => [s.id,s.name + " · " + s.roll_number])),
+            field("Start date", "start_on", "date"), field("Departure date", "end_on", "date"),
+          ];
+          if (resource.kind === "transport") {
+            fields.push(choices("Pickup stop", "pickup_stop", resource.stops.map(stop => [stop,stop])));
+          }
+          panel.append(form("Allocate", fields, async (data) => {
+            await api(path,"POST",{...data,id:crypto.randomUUID(),resource_id:resource.id});
+            await logisticsResourcePanel(role,resource);
+          }));
+        } else panel.append(element("p", "No students match that search."));
+      }
+    }
+  }
+  if (!rows.length) panel.append(element("p", "No allocations."));
+  for (const row of rows) {
+    const card = element("article");
+    card.append(element("h4", row.student + " · " + row.roll_number),
+      element("p", row.start_on + " to " + (row.release_on || row.end_on)),
+      element("p", "Fee: " + formatStaffMoney(row.fee_paise) + " · Paid: " + formatStaffMoney(row.paid_paise)));
+    if (row.pickup_stop) card.append(element("p", "Pickup: " + row.pickup_stop));
+    if (row.release_on) card.append(element("p", "Released. The fee record is retained."));
+    else if (role === "hostel_transport") {
+      card.append(form("Release allocation", [field("Departure date", "end_on", "date")], async (data) => {
+        await api(path + "/" + row.id + "/release", "PUT", data);
+        await logisticsResourcePanel(role,resource);
+      }));
+    }
+    panel.append(card);
+  }
+}
+
+async function coordinatorPanel() {
+  const offerings = await api("/academic/offerings");
+  panel.replaceChildren(element("h3", "Timetable and faculty"));
+  if (!offerings.length) panel.append(element("p", "No offerings in your departments."));
+  for (const offering of offerings) {
+    const row = element("article");
+    row.append(element("h4", offering.code + " · " + offering.title),
+      element("p", offering.department),button("Open offering", () => coordinatorOffering(offering)));
+    panel.append(row);
+  }
+}
+
+function dateTimeInput(label, name, timestamp) {
+  const wrapper = field(label,name,"datetime-local");
+  if (timestamp) {
+    const value = new Date(timestamp);
+    const local = new Date(value.getTime() - value.getTimezoneOffset() * 60_000);
+    wrapper.querySelector("input").value = local.toISOString().slice(0,16);
+  }
+  return wrapper;
+}
+
+function scheduleClassForm(path, offering, faculty, current = {}) {
+  const title = field("Class title","title");
+  title.querySelector("input").value = current.title || "";
+  const room = field("Room","classroom");
+  room.querySelector("input").required = false;
+  room.querySelector("input").value = current.classroom || "";
+  const instructor = choices("Allocated faculty","instructor_binding_id",
+    [["","None"],...faculty.filter(f => f.allocated).map(f => [f.binding_id,f.name])]);
+  instructor.querySelector("select").value = current.instructor_binding_id || "";
+  const visibility = choices("Visibility","published",[["false","Draft"],["true","Publish to students"]]);
+  visibility.querySelector("select").value = String(current.published || false);
+  return form(current.id ? "Save class" : "Create class",[
+    title,dateTimeInput("Starts","starts_at",current.starts_at),dateTimeInput("Ends","ends_at",current.ends_at),
+    room,instructor,visibility,
+  ],async (data) => {
+    await api(path + "/" + (current.id || crypto.randomUUID()),"PUT",{
+      title:data.title,starts_at:new Date(data.starts_at).toISOString(),ends_at:new Date(data.ends_at).toISOString(),
+      classroom:data.classroom || null,instructor_binding_id:data.instructor_binding_id || null,
+      live_url:current.live_url || null,published:data.published==="true",
+    });
+    await coordinatorOffering(offering);
+  });
+}
+
+async function coordinatorOffering(offering) {
+  const base = "/academic/offerings/" + offering.id;
+  const [faculty, classes] = await Promise.all([api(base + "/faculty"),api(base + "/classes")]);
+  panel.replaceChildren(element("h3",offering.title),button("Back to offerings",coordinatorPanel));
+  for (const instructor of faculty) {
+    const row = element("article");
+    row.append(element("p",instructor.name + " · " + labelFor(instructor.role)),
+      button(instructor.allocated ? "Remove allocation" : "Allocate faculty",async () => {
+        await api(base + "/faculty/" + instructor.binding_id,"PUT",{enabled:!instructor.allocated});
+        await coordinatorOffering(offering);
+      }));
+    panel.append(row);
+  }
+  if (offering.published) panel.append(scheduleClassForm(base + "/classes",offering,faculty));
+  for (const session of classes) {
+    const row = element("article");
+    row.append(element("h4",session.title),
+      element("p",new Date(session.starts_at).toLocaleString() + " · " + (session.published ? labelFor(session.status) : "Draft")));
+    if (session.status !== "cancelled") {
+      row.append(scheduleClassForm(base + "/classes",offering,faculty,session),
+        button("Cancel class",async () => {
+          const {title,starts_at,ends_at,classroom,instructor_binding_id,live_url,published} = session;
+          await api(base + "/classes/" + session.id,"PUT",{
+            title,starts_at,ends_at,classroom,instructor_binding_id,live_url,published,status:"cancelled",
+          });
+          await coordinatorOffering(offering);
+        }));
+    }
+    panel.append(row);
   }
 }

@@ -510,6 +510,7 @@ async function notificationsPage(offset = 0) {
         else if (item.kind === "support_response") await openTicket(item.record_id);
         else if (item.kind === "document_decision") await documentsPage(item.record_id);
         else if (item.kind === "payment_outcome") await feesPage(item.record_id);
+        else if (item.kind === "timetable_changed") await timetablePage();
         else if (item.kind === "course_published") await coursePage(item.record_id);
         else if (item.kind === "result_published") await resultPage(item.record_id);
         else if (item.kind === "announcement_published") await announcementsPage(item.record_id);
@@ -531,7 +532,7 @@ async function notificationsPage(offset = 0) {
     const labels = {assignment_published: "New assignment published", assignment_feedback: "Assignment feedback released",
       attendance_published: "Attendance published", support_response: "Support ticket updated",
       document_decision: "Document decision available", payment_outcome: "Payment status updated",
-      course_published: "Course published", result_published: "Result published",
+      timetable_changed: "Class timetable changed", course_published: "Course published", result_published: "Result published",
       announcement_published: "New announcement", leave_decision: "Leave request reviewed"};
     title.append(node("strong", labels[item.kind] ?? (item.assignment_id ? "Assignment submitted" : "Leave request submitted")),
       node("br"), node("small", formatDate(item.created_at)));
@@ -1421,10 +1422,27 @@ function rupees(paise) {
   return new Intl.NumberFormat("en-IN", {style: "currency", currency: "INR"}).format(paise / 100);
 }
 
+async function logisticsPage() {
+  const allocations = await request("/me/logistics");
+  const section = node("section", undefined, "card");
+  section.append(node("h2", "Hostel and transport"), action("Back to fees", feesPage));
+  if (!allocations.length) section.append(node("p", "No room or route is assigned.", "muted"));
+  for (const item of allocations) {
+    const entry = node("section", undefined, "course-materials");
+    entry.append(node("h3", item.title), node("p", item.start_on + " to " + (item.release_on || item.end_on)));
+    if (item.pickup_stop) entry.append(node("p", "Pickup: " + item.pickup_stop));
+    if (item.release_on) entry.append(node("p", "Released"));
+    if (item.invoice_id) entry.append(node("p", "Fee: " + rupees(item.fee_paise) + " · Paid: " + rupees(item.paid_paise)));
+    section.append(entry);
+  }
+  render("logistics", section);
+}
+
 async function feesPage(paymentId = null) {
   const data = await request("/me/fees");
   const invoices = node("section", undefined, "card");
-  invoices.append(node("h2", "Fees and payments"), node("p", "Outstanding: " + rupees(data.outstanding_paise)));
+  invoices.append(node("h2", "Fees and payments"), node("p", "Outstanding: " + rupees(data.outstanding_paise)),
+    action("Hostel and transport", logisticsPage));
   if (data.sandbox_available) invoices.append(node("p", "Demo payments are simulated. No money is charged.", "muted"));
   if (!data.invoices.length) invoices.append(node("p", "No invoices have been issued.", "muted"));
   else {
@@ -2219,7 +2237,7 @@ const pages = {
   dashboard, courses: coursesPage, assignments: assignmentsPage,
   attendance: () => attendancePage(), timetable: () => timetablePage(), leave: () => leavePage(),
   notifications: () => notificationsPage(), results: () => examsResultsPage(),
-  exams: () => examsResultsPage(0, 0, true), support: supportPage, announcements: announcementsPage, fees: feesPage, documents: documentsPage, profile, roadmap,
+  exams: () => examsResultsPage(0, 0, true), support: supportPage, announcements: announcementsPage, fees: feesPage, logistics: logisticsPage, documents: documentsPage, profile, roadmap,
 };
 const staffPages = {
   teacher: teacherDashboard,

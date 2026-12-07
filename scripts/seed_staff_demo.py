@@ -40,7 +40,9 @@ def main():
             or not socket.name.startswith("abh-staff-demo-") or socket.stat().st_mode & 0o077):
         raise SystemExit("Use the private Staff demo PostgreSQL socket and staff_portal_demo database.")
     engine = create_engine(url)
-    student_password, staff_password, manager_password = (secrets.token_urlsafe(18) for _ in range(3))
+    student_password, staff_password, manager_password, employee_password = (
+        secrets.token_urlsafe(18) for _ in range(4)
+    )
     campus = "staff-demo-" + secrets.token_hex(3)
     seed(engine, student_password, ((campus, "Staff Demo College", ("Learner Demo", "Second Learner")),))
     with engine.begin() as connection:
@@ -54,6 +56,7 @@ def main():
             "finance", "exam_cell", "academic_coordinator", "hr", "support", "hostel_transport", "user_admin",
         ))
         add_staff(connection, student.institution_id, "manager-demo", "Casey Demo", manager_password, ("management",))
+        add_staff(connection, student.institution_id, "employee-demo", "Taylor Demo", employee_password, ("professor",))
         params = {"campus": student.institution_id, "user": user}
         connection.execute(text("""
             INSERT INTO portal.staff_mentee_scope (institution_id, user_id, binding_id, student_user_id)
@@ -86,6 +89,8 @@ def main():
     print(f"Staff password: {staff_password}")
     print("Approver ID: manager-demo")
     print(f"Approver password: {manager_password}")
+    print("Employee ID: employee-demo")
+    print(f"Employee password: {employee_password}")
 
 
 if __name__ == "__main__":

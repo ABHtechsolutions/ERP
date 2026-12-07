@@ -18,7 +18,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import make_engine, set_identity
-from app.modules import academic_records, account_setup, admissions, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, notifications, quizzes, staff, staff_accounts, staff_workflows, student_documents, student_services, students, support
+from app.modules import academic_records, account_setup, admissions, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, notifications, quizzes, staff, staff_accounts, staff_operations, staff_workflows, student_documents, student_services, students, support
 
 bearer = HTTPBearer(auto_error=False)
 Bearer = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
@@ -492,6 +492,151 @@ def create_app(
         with engine.begin() as connection:
             active_staff(connection, credentials, ("user_admin",))
             staff_accounts.set_role(connection, user_id, body)
+
+    @app.get("/api/v1/staff/hr/employees")
+    def hr_employees(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("hr",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.hr_staff_directory()")
+
+    @app.get("/api/v1/staff/hr/leave")
+    def hr_leave(credentials: Bearer, response: Response, for_review: bool = False):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("hr",) if for_review else ())
+            return staff_operations.rows(connection, "SELECT * FROM portal.staff_leave_list(:review)",
+                                         {"review": for_review})
+
+    @app.post("/api/v1/staff/hr/leave", status_code=204)
+    def submit_staff_leave(body: staff_operations.StaffLeaveApplication, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials)
+            staff_operations.run(connection, "SELECT portal.submit_staff_leave(:id,:start_on,:end_on,:kind,:reason)",
+                                 body.model_dump())
+
+    @app.put("/api/v1/staff/hr/leave/{leave_id}/decision", status_code=204)
+    def decide_staff_leave(leave_id: UUID, body: staff_operations.StaffLeaveDecision, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, () if body.outcome == "withdrawn" else ("hr",))
+            staff_operations.run(connection, "SELECT portal.decide_staff_leave(:id,:outcome,:reason)",
+                                 {"id": leave_id, **body.model_dump()})
+
+    @app.get("/api/v1/staff/hr/payroll")
+    def payroll_inputs(period: date, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("hr", "management"))
+            return staff_operations.payroll(connection, period)
+
+    @app.post("/api/v1/staff/hr/payroll", status_code=204)
+    def create_payroll_input(body: staff_operations.PayrollInputCreate, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("hr",))
+            staff_operations.run(connection, """
+                SELECT portal.create_payroll_input(:id,:employee_id,:period,:kind,:amount_paise,:note,:leave_id)
+            """, body.model_dump())
+
+    @app.put("/api/v1/staff/hr/payroll/{input_id}/decision", status_code=204)
+    def review_payroll_input(input_id: UUID, body: staff_operations.PayrollInputReview, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            staff_operations.run(connection, "SELECT portal.review_payroll_input(:id,:outcome,:reason)",
+                                 {"id": input_id, **body.model_dump()})
+
+    @app.get("/api/v1/staff/logistics/resources")
+    def logistics_resources(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("hostel_transport", "management"))
+            return staff_operations.rows(connection, "SELECT * FROM portal.logistics_resources()")
+
+    @app.put("/api/v1/staff/logistics/resources/{resource_id}", status_code=204)
+    def save_logistics_resource(resource_id: UUID, body: staff_operations.LogisticsResource, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("hostel_transport",))
+            staff_operations.run(connection, """
+                SELECT portal.save_logistics_resource(:id,:kind,:code,:title,:stops,:capacity,:fee_paise,:active)
+            """, {"id": resource_id, **body.model_dump()})
+
+    @app.get("/api/v1/staff/logistics/students")
+    def logistics_students(credentials: Bearer, response: Response,
+                           term: Annotated[str, Query(min_length=1, max_length=180)]):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("hostel_transport",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.logistics_students(:term)", {"term": term})
+
+    @app.get("/api/v1/staff/logistics/allocations")
+    def logistics_allocations(credentials: Bearer, response: Response, resource_id: UUID | None = None):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("hostel_transport", "management"))
+            return staff_operations.rows(connection, "SELECT * FROM portal.logistics_allocations(:resource)",
+                                         {"resource": resource_id})
+
+    @app.post("/api/v1/staff/logistics/allocations", status_code=204)
+    def allocate_logistics(body: staff_operations.LogisticsBooking, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("hostel_transport",))
+            staff_operations.run(connection, """
+                SELECT portal.allocate_logistics(:id,:resource_id,:student_id,:start_on,:end_on,:pickup_stop)
+            """, body.model_dump())
+
+    @app.put("/api/v1/staff/logistics/allocations/{allocation_id}/release", status_code=204)
+    def release_logistics(allocation_id: UUID, body: staff_operations.LogisticsRelease, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("hostel_transport",))
+            staff_operations.run(connection, "SELECT portal.release_logistics(:id,:end_on)",
+                                 {"id": allocation_id, "end_on": body.end_on})
+
+    @app.get("/api/v1/me/logistics")
+    def my_logistics(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return staff_operations.rows(connection, "SELECT * FROM portal.student_logistics()")
+
+    @app.get("/api/v1/staff/academic/offerings")
+    def coordinator_offerings(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("academic_coordinator",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.coordinator_offerings()")
+
+    @app.get("/api/v1/staff/academic/offerings/{offering_id}/faculty")
+    def coordinator_faculty(offering_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("academic_coordinator",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.coordinator_faculty(:offering)",
+                                         {"offering": offering_id})
+
+    @app.put("/api/v1/staff/academic/offerings/{offering_id}/faculty/{binding_id}", status_code=204)
+    def allocate_faculty(offering_id: UUID, binding_id: UUID,
+                         body: staff_operations.FacultyAllocation, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("academic_coordinator",))
+            staff_operations.run(connection, "SELECT portal.set_faculty_allocation(:offering,:binding,:enabled)",
+                                 {"offering": offering_id, "binding": binding_id, "enabled": body.enabled})
+
+    @app.get("/api/v1/staff/academic/offerings/{offering_id}/classes")
+    def coordinator_classes(offering_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("academic_coordinator",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.coordinator_classes(:offering)",
+                                         {"offering": offering_id})
+
+    @app.put("/api/v1/staff/academic/offerings/{offering_id}/classes/{class_id}", status_code=204)
+    def save_coordinator_class(offering_id: UUID, class_id: UUID,
+                               body: staff_operations.CoordinatedClass, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("academic_coordinator",))
+            staff_operations.run(connection, """
+             SELECT portal.save_coordinator_class(:id,:offering,:title,:starts_at,:ends_at,:classroom,
+                                                  :instructor_binding_id,:live_url,:status,:published)
+            """, {"id": class_id, "offering": offering_id, **body.model_dump()})
 
     @app.get("/api/v1/auth/setup")
     def account_setup_status(credentials: Bearer, response: Response):
