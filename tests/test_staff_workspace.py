@@ -1,5 +1,6 @@
 import os
 import secrets
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -77,6 +78,27 @@ def test_staff_session_has_one_active_tenant_role(tmp_path):
         assert client.put("/api/v1/staff/management/mentor-policy", headers=bearer(mentor),
                           json={"overdue_threshold": 1}).status_code == 403
         assert mentee["student_id"] == str(north_peer.student_id)
+        audience_path = "/api/v1/staff/targeted-notices"
+        notice = {"id":str(uuid4()),"audience_code":"mentees","subject":"Synthetic mentoring reminder",
+                  "message":"Your mentoring office is available."}
+        assert client.post(audience_path,headers=bearer(mentor),json=notice).status_code == 204
+        assert client.post(audience_path,headers=bearer(mentor),json=notice).status_code == 204
+        scheduled = {**notice,"id":str(uuid4()), "schedule":(datetime.now(UTC)+timedelta(hours=1)).isoformat()}
+        assert client.post(audience_path,headers=bearer(mentor),json=scheduled).status_code == 204
+        peer_session = client.post("/api/v1/auth/login",
+                               json={**credentials,"identifier":north_peer.roll}).raise_for_status().json()
+        peer_headers = bearer(peer_session["access_token"])
+        news = "/api/v1/me/announcements"
+        assert notice["id"] not in {item["id"] for item in client.get(news,headers=bearer(student["access_token"])).json()}
+        assert scheduled["id"] not in {item["id"] for item in client.get(news,headers=peer_headers).json()}
+        assert notice["id"] in {item["id"] for item in client.get(news,headers=peer_headers).json()}
+        pending = client.get("/api/v1/me/notifications",headers=peer_headers).raise_for_status().json()
+        delivered = next(item for item in pending if item["record_id"]==notice["id"])
+        assert client.put(f"/api/v1/me/notifications/{delivered['id']}/read",headers=peer_headers).status_code == 204
+        delivery = {row["id"]:row for row in client.get(audience_path,headers=bearer(mentor)).json()}
+        assert (delivery[notice["id"]]["recipients"],delivery[notice["id"]]["delivered"],
+                delivery[notice["id"]]["read_count"]) == (1,1,1)
+        assert (delivery[scheduled["id"]]["recipients"],delivery[scheduled["id"]]["delivered"]) == (1,0)
         assert client.get(mentees_path, headers=bearer(professor)).status_code == 401
         case = {"id": str(uuid4()), "note": "Synthetic meeting"}
         cases = f"{mentees_path}/{north_peer.student_id}/cases"

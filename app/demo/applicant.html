@@ -11,16 +11,32 @@
   <main>
     <h1>ABH Admissions</h1>
     <a href="/demo">Student Portal</a>
+    <section aria-labelledby="inquiry-title">
+      <h2 id="inquiry-title">Request admissions information</h2>
+      <form id="inquiry-programs">
+        <label>Institution code <input name="institution" required maxlength="64"></label>
+        <button>Find programs</button>
+      </form>
+      <form id="inquiry" hidden>
+        <label>Program <select name="program_id" required></select></label>
+        <label>Full name <input name="full_name" required maxlength="180" autocomplete="name"></label>
+        <label>Email <input name="email" type="email" required maxlength="254" autocomplete="email"></label>
+        <button>Send inquiry</button>
+      </form>
+      <p id="inquiry-result" role="status"></p>
+    </section>
+    <h2>Offers and activation</h2>
     <form id="applicant">
       <label>Action
         <select name="action" id="action">
+          <option value="status">Check application status</option>
           <option value="accept">Accept offer</option>
           <option value="claim">Activate Student account</option>
           <option value="staff">Set Staff password from invitation</option>
         </select>
       </label>
       <label>Application or invitation ID <input required name="id"></label>
-      <label>One-use code <input required name="token" type="password" autocomplete="off"></label>
+      <label>Access code <input required name="token" type="password" autocomplete="off"></label>
       <label id="password-row" hidden>New password
         <input name="password" type="password" minlength="12" maxlength="256" autocomplete="new-password">
       </label>

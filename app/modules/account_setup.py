@@ -35,13 +35,14 @@ def digest(secret: str, challenge: UUID, code: str) -> bytes:
     return hmac.digest(secret.encode(), f"password-recovery:{challenge}:{code}".encode(), "sha256")
 
 
-def begin(engine: Engine, request: RecoveryRequest, secret: str, demo: bool) -> UUID:
+def begin(engine: Engine, request: RecoveryRequest, secret: str, demo: bool, *, staff: bool = False) -> UUID:
     if not demo and not (os.getenv("PORTAL_RECOVERY_SMTP_HOST") and os.getenv("PORTAL_RECOVERY_FROM")):
         raise HTTPException(503, "Password recovery delivery is not configured")
     challenge = uuid4()
     code = f"{secrets.randbelow(1000000):06d}"
+    function = "begin_staff_password_recovery" if staff else "begin_password_recovery"
     with engine.begin() as connection:
-        destination = connection.scalar(text("SELECT portal.begin_password_recovery(:campus,:login,:id,:digest,:demo)"), {
+        destination = connection.scalar(text(f"SELECT portal.{function}(:campus,:login,:id,:digest,:demo)"), {
             "campus": request.institution.strip().lower(), "login": request.identifier.strip().lower(),
             "id": challenge, "digest": digest(secret, challenge, code), "demo": demo,
         })
@@ -71,10 +72,11 @@ def begin(engine: Engine, request: RecoveryRequest, secret: str, demo: bool) -> 
     return challenge
 
 
-def reset(engine: Engine, body: RecoveryReset, secret: str) -> None:
+def reset(engine: Engine, body: RecoveryReset, secret: str, *, staff: bool = False) -> None:
     new_hash = PASSWORDS.hash(body.password)
+    function = "complete_staff_password_recovery" if staff else "complete_password_recovery"
     with engine.begin() as connection:
-        changed = connection.scalar(text("SELECT portal.complete_password_recovery(:id,:digest,:hash)"), {
+        changed = connection.scalar(text(f"SELECT portal.{function}(:id,:digest,:hash)"), {
             "id": body.challenge, "digest": digest(secret, body.challenge, body.code), "hash": new_hash,
         })
     # Commit failed-try counters before replying with an error.

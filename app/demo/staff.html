@@ -42,9 +42,13 @@
               <input id="staff-password" name="password" required maxlength="256" type="password" autocomplete="current-password">
               <button id="show-password" type="button" aria-pressed="false" aria-controls="staff-password">Show</button>
             </div>
+            <label id="staff-factor-row" hidden>Authenticator or recovery code
+              <input name="factor" autocomplete="one-time-code" maxlength="64" disabled>
+            </label>
             <button class="primary-button" type="submit">Sign in <span aria-hidden="true">→</span></button>
           </form>
           <div id="sign-in-feedback"><p id="message" class="staff-message" role="status" hidden></p></div>
+          <div id="staff-recovery"></div>
           <p class="invitation-link">Have an invitation? <a href="/demo/applicant">Set up your account</a></p>
         </div>
       </section>

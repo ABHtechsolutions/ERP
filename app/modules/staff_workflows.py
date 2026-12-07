@@ -33,6 +33,21 @@ class ApprovalRequest(BaseModel):
         return self
 
 
+class TargetedNotice(BaseModel):
+    id: UUID
+    audience_code: Literal["program", "course", "mentees"]
+    scope_id: UUID | None = None
+    subject: Title
+    message: Reason
+    schedule: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def validate_audience(self):
+        if (self.audience_code == "mentees") != (self.scope_id is None):
+            raise ValueError("Choose a program or course for this audience.")
+        return self
+
+
 class ApprovalDecision(BaseModel):
     outcome: Literal["approved", "rejected", "changes_requested"]
     reason: Reason

@@ -128,6 +128,42 @@ def test_invoice_concession_refund_and_shared_balance():
         assert {row["status"]:row["amount_paise"] for row in report}=={"settled":80000,"refunded":30000}
         audit = client.get("/api/v1/staff/audit",headers=manager).raise_for_status().json()
         assert sum(row["action"]=="record_refund" for row in audit)==1
+
+        bulk = invoices + "/bulk"
+        valid = {**invoice, "id":str(uuid4()), "reference":"AAA-BULK"}
+        conflict = {**invoice, "id":str(uuid4()), "amount_paise":12345}
+        bad_batch = {"invoices":[valid,conflict]}
+        assert client.post(bulk+"/preview",headers=manager,json=bad_batch).status_code == 403
+        assert client.post(bulk+"/preview",headers=outsider,json=bad_batch).json()[0]["status"] == "student_unavailable"
+        assert [item["status"] for item in client.post(bulk+"/preview",headers=clerk,json=bad_batch).json()] == [
+            "ready","invoice_conflict",
+        ]
+        assert client.post(bulk,headers=clerk,json=bad_batch).status_code == 409
+        assert client.get(invoices,headers=clerk,params={"term":valid["reference"]}).json() == []
+        second = {**valid, "id":str(uuid4()), "student_id":str(sibling.student_id)}
+        batch = {"invoices":[valid,second]}
+        for _ in range(2):
+            assert client.post(bulk,headers=clerk,json=batch).status_code == 204
+        assert len(client.get(invoices,headers=clerk,params={"term":valid["reference"]}).json()) == 2
+        assert {item["status"] for item in client.post(bulk+"/preview",headers=clerk,json=batch).json()} == {"already_issued"}
+        exported = client.get(base+"/reconciliation/export",headers=manager,params={
+            "from_on":(today-timedelta(days=1)).isoformat(),"through_on":(today+timedelta(days=1)).isoformat(),
+        }).raise_for_status()
+        assert "refunded,1,30000" in exported.text and "settled,1,80000" in exported.text
+        assert any(row["action"] == "export" and row["after_state"] == "finance_reconciliation"
+                   for row in client.get("/api/v1/staff/audit",headers=manager).json())
+        policy = base + "/reminder-policy"
+        assert client.get(policy,headers=manager).json() == {"enabled":False}
+        assert client.put(policy,headers=clerk,json={"enabled":True}).status_code == 403
+        assert client.put(policy,headers=manager,json={"enabled":True}).status_code == 204
+        assert client.get(policy,headers=foreign_manager).json() == {"enabled":False}
+        with owner.begin() as connection:
+            connection.execute(text("UPDATE portal.fee_invoices SET due_on=current_date-1 WHERE id=:id"),
+                               {"id":second["id"]})
+            assert connection.scalar(text("SELECT portal.deliver_scheduled_fee_reminders()")) == 1
+            assert connection.scalar(text("SELECT portal.deliver_scheduled_fee_reminders()")) == 0
+        notices = client.get("/api/v1/me/notifications",headers=unrelated).raise_for_status().json()
+        assert sum(n["kind"]=="fee_due" and n["record_id"]==second["id"] for n in notices) == 1
     with owner.connect() as connection:
         assert connection.scalar(text("SELECT amount_paise FROM portal.fee_invoices WHERE id=:id"),
                                  {"id":invoice_id})==100000

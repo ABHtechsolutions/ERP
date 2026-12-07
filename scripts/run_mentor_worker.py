@@ -90,6 +90,7 @@ def main():
     mode.add_argument("--synthetic-outbox", type=Path)
     mode.add_argument("--smtp", action="store_true")
     mode.add_argument("--risk-only", action="store_true")
+    parser.add_argument("--fee-reminders", action="store_true", help="Deliver enabled institutions’ overdue portal reminders.")
     parser.add_argument("--interval-seconds", type=int, help="Repeat at this interval instead of running once.")
     args = parser.parse_args()
     if args.interval_seconds is not None and args.interval_seconds < 1:
@@ -104,6 +105,10 @@ def main():
         while True:
             try:
                 delivered = run(engine, delivery)
+                if args.fee_reminders:
+                    with engine.begin() as connection:
+                        reminders = connection.scalar(text("SELECT portal.deliver_scheduled_fee_reminders()"))
+                    print(f"Fee reminders delivered: {reminders}", flush=True)
             except SQLAlchemyError:
                 if args.interval_seconds is None:
                     raise

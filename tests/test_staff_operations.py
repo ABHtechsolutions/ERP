@@ -95,10 +95,37 @@ def test_staff_leave_and_independent_payroll_review(operations):
     assert client.put(review_path,json=decision,headers=manager).status_code == 204
     assert client.put(review_path,json=decision,headers=manager).status_code == 204
     assert client.get(payroll,params=params,headers=manager).json()[0]["status"] == "approved"
+    export_path = payroll + "/export"
+    assert client.get(export_path,params=params,headers=employee).status_code == 403
+    other_export = client.get(export_path,params=params,headers=other_management).raise_for_status()
+    assert len(other_export.text.splitlines()) == 1
+    exported = client.get(export_path,params=params,headers=hr).raise_for_status()
+    assert exported.headers["cache-control"] == "no-store"
+    assert item["id"] in exported.text and "unpaid_leave,45000" in exported.text
+    assert item["note"] not in exported.text
     assert client.get(notifications,headers=hr).json()[0]["payroll_input_id"] == item["id"]
     events = client.get("/api/v1/staff/audit",headers=manager).raise_for_status().json()
     assert [(e["module"], e["action"]) for e in events].count(("payroll_inputs","decision")) == 1
     assert all("Synthetic" not in str(e) for e in events)
+
+    balances = "/api/v1/staff/hr/leave-balances"
+    adjustment = {"id":str(uuid4()), "employee":str(ids["employee"]), "year_no":(today+timedelta(days=1)).year,
+                  "category":"annual","change_days":1,"explanation":"Initial calendar-day allocation"}
+    assert client.post(balances,json=adjustment,headers=other_hr).status_code == 404
+    assert client.post(balances,json=adjustment,headers=employee).status_code == 403
+    for _ in range(2):
+        assert client.post(balances,json=adjustment,headers=hr).status_code == 204
+    days = today + timedelta(days=1)
+    paid = {**request,"id":str(uuid4()),"kind":"annual","start_on":days.isoformat(),"end_on":days.isoformat()}
+    assert client.post(leave,json=paid,headers=employee).status_code == 204
+    assert client.put(f"{leave}/{paid['id']}/decision",json=decision,headers=hr).status_code == 204
+    [balance] = client.get(balances,params={"year":days.year},headers=employee).raise_for_status().json()
+    assert balance == {"kind":"annual","allocated_days":1,"used_days":1,"remaining_days":0}
+    assert client.post(balances,json={**adjustment,"id":str(uuid4()),"change_days":-1},headers=hr).status_code == 409
+    later = {**paid,"id":str(uuid4()),"start_on":(days+timedelta(days=1)).isoformat(),
+             "end_on":(days+timedelta(days=1)).isoformat()}
+    assert client.post(leave,json=later,headers=employee).status_code == 204
+    assert client.put(f"{leave}/{later['id']}/decision",json=decision,headers=hr).status_code == 409
 
 
 def test_hostel_and_transport_capacity_and_shared_fee_ledger(operations):

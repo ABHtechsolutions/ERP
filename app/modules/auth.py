@@ -13,6 +13,8 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import Connection, Engine, text
 
+from app.modules import staff_mfa
+
 PASSWORDS = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1)
 DUMMY_HASH = PASSWORDS.hash(secrets.token_urlsafe(32))
 ACCESS_TTL = timedelta(minutes=10)
@@ -26,6 +28,10 @@ class Login(BaseModel):
     institution: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
     identifier: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=254)]
     password: str = Field(min_length=1, max_length=256, repr=False)
+
+
+class StaffLogin(Login):
+    factor: str | None = Field(default=None, max_length=64, repr=False)
 
 
 class Refresh(BaseModel):
@@ -118,6 +124,15 @@ def login(engine: Engine, body: Login, peer: str, jwt_secret: str, allow_demo: b
             verified = PASSWORDS.verify(account.password_hash if account else DUMMY_HASH, body.password)
         except VerificationError:
             verified = False
+        if staff and account is not None and verified:
+            staff_mfa.lock_account(connection, account.user_id)
+            current = connection.execute(text(lookup), {
+                "institution": institution, "identifier": identifier, "allow_demo": allow_demo,
+            }).mappings().one_or_none()
+            verified = bool(current and current.user_id == account.user_id and
+                            current.institution_id == account.institution_id and
+                            current.password_hash == account.password_hash) and staff_mfa.verify_login(connection, account.institution_id, account.user_id,
+                                             body.factor if isinstance(body, StaffLogin) else None)
         if account is None or not verified:
             connection.execute(
                 text("INSERT INTO portal.login_failures (rate_key) VALUES (:key)"),

@@ -17,6 +17,7 @@ const panel = document.querySelector("#workflow-panel");
 let access;
 let refresh;
 let mentorRiskTimer;
+const factorRow = document.querySelector("#staff-factor-row");
 
 async function api(path, method = "GET", body) {
   const token = access;
@@ -29,7 +30,11 @@ async function api(path, method = "GET", body) {
   const data = response.status === 204 ? null : await response.json();
   if (token !== access) throw new Error("The active workspace changed.");
   if (response.status === 204) return;
-  if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Please check your entries.");
+  if (!response.ok) {
+    const error = new Error(typeof data.detail === "string" ? data.detail : "Please check your entries.");
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 
@@ -111,8 +116,12 @@ function render(data) {
   nav.append(home);
   const role = data.active_role?.code;
   if (role) {
+    addTool("Authenticator", "Set up or replace your authentication device", staffMfaPanel);
     addTool("Approvals", "Submit and review requests", approvalPanel);
     addTool("Notifications", "Read updates and decisions", inboxPanel);
+    if (["management", "mentor", "professor", "assistant_professor"].includes(role)) {
+      addTool("Targeted notices", "Send portal notices and see delivery and reads", () => targetedNoticePanel(role));
+    }
     addTool("My leave", "Request leave and see decisions", () => leavePanel(false));
     if (role === "hr") addTool("Leave review", "Review staff leave requests", () => leavePanel(true));
     if (["hr", "management"].includes(role)) {
@@ -141,6 +150,9 @@ function render(data) {
         if (riskCard.isConnected && access) void showMentorRisk(riskLabel);
         else clearInterval(mentorRiskTimer);
       }, 60000);
+    }
+    if (["management", "user_admin"].includes(role)) {
+      addTool("Privileged roles", "Request or review privileged access changes", () => privilegedRolesPanel(role));
     }
     if (role === "user_admin") addTool("Staff accounts", "Invite staff and manage accounts", staffAccountsPanel);
     if (["professor", "assistant_professor"].includes(role)) {
@@ -203,7 +215,11 @@ async function selectRole(id) {
 function reset() {
   access = undefined;
   refresh = undefined;
+  panel.replaceChildren();
+  showStaffRecoveryLink();
   login.reset();
+  factorRow.hidden = true;
+  login.elements.factor.disabled = true;
   setPasswordVisibility(false);
   setScreen(false);
 }
@@ -222,6 +238,8 @@ login.addEventListener("submit", async (event) => {
     render(data);
     if (data.roles.length === 1) await selectRole(data.roles[0].id);
     login.reset();
+    factorRow.hidden = true;
+    login.elements.factor.disabled = true;
     setPasswordVisibility(false);
     setScreen(true);
     if (data.roles.length === 1) {
@@ -229,6 +247,13 @@ login.addEventListener("submit", async (event) => {
       dashboard.focus();
     } else roles.focus();
   } catch (error) {
+    if (error.status === 428) {
+      factorRow.hidden = false;
+      login.elements.factor.disabled = false;
+      login.elements.factor.focus();
+      message.textContent = error.message;
+      return;
+    }
     reset();
     message.textContent = error.message;
   } finally {
@@ -551,6 +576,19 @@ async function downloadStaffFile(path, filename) {
 async function admissionsPanel(role) {
   const items = await api("/admissions");
   panel.replaceChildren(element("h3", "Admissions"));
+  if (role === "management") {
+    const programs = await api("/admissions/programs");
+    if (programs.length) panel.append(form("Save public inquiry routing", [
+      choices("Program", "program", programs.map(program => [program.id, program.name])),
+      choices("Public intake", "action", [["enable", "Enable"], ["disable", "Disable"]]),
+      fillField("Counselor account ID (required to enable)", "counselor", "", "text", false),
+    ], async ({program, action, counselor}) => {
+      await api("/admissions/public-routes/" + program, "PUT", {
+        enabled: action === "enable", counselor_id: counselor || null,
+      });
+      message.textContent = "Public inquiry routing saved.";
+    }));
+  }
   if (role === "admissions") {
     const programs = await api("/admissions/programs");
     if (programs.length) {
@@ -586,6 +624,32 @@ async function admissionDetails(role, id) {
   const path = "/admissions/" + entry.id;
   panel.replaceChildren(element("h3", entry.full_name), element("p", labelFor(entry.stage)),
     element("p", entry.email ?? ""), button("Back to admissions", () => admissionsPanel(role)));
+  if (["management", "admissions"].includes(role)) {
+    const interview = await api(path + "/interview");
+    if (interview) panel.append(element("p", "Interview " + new Date(interview.starts_at).toLocaleString() +
+      " – " + new Date(interview.ends_at).toLocaleString() + " · " + interview.location));
+    if (role === "admissions" && entry.stage === "documents_verified") {
+      panel.append(form(interview ? "Reschedule interview" : "Schedule interview", [
+        field("Start", "starts_at", "datetime-local"), field("End", "ends_at", "datetime-local"),
+        fillField("Location or meeting details", "location", interview?.location),
+      ], async ({starts_at, ends_at, location}) => {
+        await api(path + "/interview", "PUT", {
+          starts_at: new Date(starts_at).toISOString(), ends_at: new Date(ends_at).toISOString(), location,
+        });
+        await admissionDetails(role, id);
+      }));
+    }
+    if (entry.stage === "offered") panel.append(button("Download offer PDF",
+      () => downloadStaffFile(path + "/offer.pdf", "admission-offer.pdf")));
+  }
+  if (role === "admissions") {
+    panel.append(button("Generate applicant status code", async () => {
+      const grant = await api(path + "/status-code", "PUT");
+      await admissionDetails(role, id);
+      panel.prepend(element("p", "Share this 30-day status code and application ID securely."),
+        element("p", "Application ID: " + grant.admission_id), element("code", grant.token));
+    }));
+  }
   if (role === "admissions" && admissionsSteps[entry.stage]) {
     const destination = admissionsSteps[entry.stage];
     panel.append(form("Move to " + labelFor(destination), [field("Note", "note")], async (data) => {
@@ -672,7 +736,7 @@ async function staffAccountsPanel() {
   const accounts = await api("/accounts");
   panel.replaceChildren(element("h3", "Staff accounts"));
   const inviteId = crypto.randomUUID();
-  panel.append(form("Generate invitation", [
+  panel.append(form("Create and send invitation", [
     field("Full name", "full_name"), field("Email", "email", "email"),
     field("Staff ID", "staff_identifier"), operationalRoleChoices(),
   ], async (data) => {
@@ -680,8 +744,13 @@ async function staffAccountsPanel() {
     await staffAccountsPanel();
     const link = element("a", "Open account setup");
     link.href = "/demo/applicant";
-    panel.prepend(element("p", "One-use invitation code: " + invitation.token),
-      element("p", "Invitation ID: " + invitation.invitation_id), link);
+    if (invitation.emailed) {
+      message.textContent = "Invitation sent.";
+    } else {
+      panel.prepend(element("p", "Automatic delivery unavailable. Share the invitation code securely."),
+        element("p", "One-use invitation code: " + invitation.token),
+        element("p", "Invitation ID: " + invitation.invitation_id), link);
+    }
   }));
   for (const entry of accounts) {
     const card = element("article");
@@ -705,10 +774,49 @@ async function staffAccountsPanel() {
   }
 }
 
+async function privilegedRolesPanel(role) {
+  const path = "/privileged-roles";
+  const requests = await api(path);
+  panel.replaceChildren(element("h3", "Privileged role requests"));
+  if (role === "user_admin") {
+    const accounts = (await api("/accounts")).filter(account => account.active);
+    if (accounts.length) {
+      panel.append(form("Request a role change", [
+        choices("Staff member", "target", accounts.map(account => [account.user_id, account.full_name])),
+        choices("Privileged role", "role_code", [["management", "Management"], ["user_admin", "User Administration"]]),
+        choices("Change", "change", [["grant", "Grant"], ["revoke", "Revoke"]]),
+        field("Reason", "explanation", "textarea"),
+      ], async ({target, role_code, change, explanation}) => {
+        await api(path, "POST", {id: crypto.randomUUID(), target, role_code, enable: change === "grant", explanation});
+        await privilegedRolesPanel(role);
+      }));
+    }
+  }
+  if (!requests.length) panel.append(element("p", "No privileged role requests."));
+  for (const entry of requests) {
+    const card = element("article");
+    card.append(element("h4", entry.target_name + " · " + labelFor(entry.target_role)),
+      element("p", (entry.enabled ? "Grant" : "Revoke") + " · " + labelFor(entry.status)),
+      element("p", entry.reason));
+    if (entry.may_decide) {
+      card.append(element("p", "Expires " + new Date(entry.expires_at).toLocaleString()),
+        form("Save decision", [
+          choices("Decision", "decision", [["approve", "Approve"], ["reject", "Reject"]]),
+          field("Reason", "explanation", "textarea"),
+        ], async ({decision, explanation}) => {
+          await api(path + "/" + entry.id + "/decision", "PUT", {approve: decision === "approve", explanation});
+          await privilegedRolesPanel(role);
+        }));
+    }
+    panel.append(card);
+  }
+}
+
 async function leavePanel(review) {
   const path = "/hr/leave";
   const records = await api(path + (review ? "?for_review=true" : ""));
   panel.replaceChildren(element("h3", review ? "Leave review" : "My leave"));
+  panel.append(button("Leave balances", () => staffLeaveBalances(review)));
   if (!review) {
     panel.append(form("Submit leave request", [
       choices("Leave type", "kind", [["annual", "Annual"], ["sick", "Sick"], ["personal", "Personal"], ["unpaid", "Unpaid"]]),
@@ -739,6 +847,35 @@ async function leavePanel(review) {
   }
 }
 
+async function staffLeaveBalances(review, year = new Date().getFullYear(), employee = "") {
+  const path = "/hr/leave-balances";
+  const query = new URLSearchParams({year});
+  if (employee) query.set("employee", employee);
+  const balances = await api(path + "?" + query);
+  panel.replaceChildren(element("h3", "Leave balances"),
+    button("Back to leave", () => leavePanel(review)));
+  const filters = [fillField("Calendar year", "year", year, "number")];
+  if (review) {
+    const employees = await api("/hr/employees");
+    filters.push(choices("Staff member", "employee", [["", "My balance"],
+      ...employees.map(entry => [entry.id, entry.full_name])], employee));
+  }
+  panel.append(form("View balances", filters, data => staffLeaveBalances(review, data.year, data.employee || "")));
+  if (!balances.length) panel.append(element("p", "No calendar-day allocations for this year."));
+  for (const row of balances) panel.append(element("p", labelFor(row.kind) + " · " + row.remaining_days +
+    " remaining of " + row.allocated_days + " calendar days · " + row.used_days + " used"));
+  if (review && employee) {
+    panel.append(form("Adjust allocation", [
+      choices("Leave type", "category", [["annual", "Annual"], ["sick", "Sick"], ["personal", "Personal"]]),
+      field("Calendar days to add or deduct", "days", "number"), field("Reason", "explanation", "textarea"),
+    ], async ({category, days, explanation}) => {
+      await api(path, "POST", {id: crypto.randomUUID(), employee, year_no: Number(year), category,
+        change_days: Number(days), explanation});
+      await staffLeaveBalances(review, year, employee);
+    }));
+  }
+}
+
 function formatStaffMoney(paise) {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(paise / 100);
 }
@@ -749,7 +886,9 @@ async function payrollPanel(role, month = new Date().toISOString().slice(0, 7)) 
   const monthField = field("Payroll month", "month", "month");
   monthField.querySelector("input").value = month;
   panel.replaceChildren(element("h3", "Payroll inputs"),
-    form("View month", [monthField], data => payrollPanel(role, data.month)));
+    form("View month", [monthField], data => payrollPanel(role, data.month)),
+    button("Export approved payroll CSV", () => downloadStaffFile(path + "/export?period=" + month + "-01",
+      "approved-payroll-" + month + ".csv")));
   if (role === "hr") {
     const employees = await api("/hr/employees");
     const leave = await api("/hr/leave?for_review=true");
@@ -1059,7 +1198,15 @@ async function financeLedgerPanel(role, term = "", overdue = false) {
     form("Filter invoices",[search,pastDue],data => financeLedgerPanel(role,data.term,data.overdue==="true")),
     button("Reconciliation",() => financeReconciliation(role)),
     button("Adjustment queue",() => financeAdjustments(role)));
-  if (role==="finance") panel.append(button("Issue invoice",financeInvoiceForm));
+  if (role==="management") {
+    const {enabled} = await api("/finance/reminder-policy");
+    panel.append(button(enabled ? "Disable scheduled fee reminders" : "Enable scheduled fee reminders", async () => {
+      await api("/finance/reminder-policy", "PUT", {enabled: !enabled});
+      await financeLedgerPanel(role, term, overdue);
+    }));
+  }
+  if (role==="finance") panel.append(button("Issue invoice",financeInvoiceForm),
+    button("Bulk invoicing",financeBulkInvoices));
   if (!invoices.length) panel.append(element("p","No matching invoices."));
   for (const invoice of invoices) {
     const card = element("article");
@@ -1068,6 +1215,38 @@ async function financeLedgerPanel(role, term = "", overdue = false) {
       button("Open invoice",() => financeInvoiceDetails(role,invoice)));
     panel.append(card);
   }
+}
+
+async function financeBulkInvoices() {
+  const path = "/finance/invoices/bulk";
+  panel.replaceChildren(element("h3", "Bulk invoicing"),
+    button("Back to ledger", () => financeLedgerPanel("finance")),
+    element("p", "Paste up to 100 rows from a spreadsheet. Columns in order: Student ID, invoice reference, description, due date (YYYY-MM-DD), amount in paise."),
+    form("Preview invoices", [field("Spreadsheet rows without headers", "data", "textarea")], async ({data}) => {
+      const lines = data.trim().split(/\r?\n/);
+      const invoices = lines.map((line, index) => {
+        const values = line.split("\t").map(value => value.trim());
+        if (values.length !== 5 || !/^[0-9]+$/.test(values[4])) {
+          throw new Error("Check the five columns on row " + (index + 1) + ".");
+        }
+        const [student_id, reference, description, due_on, amount] = values;
+        return {id: crypto.randomUUID(), student_id, reference, description, due_on, amount_paise: Number(amount)};
+      });
+      const batch = {invoices};
+      const preview = await api(path + "/preview", "POST", batch);
+      panel.replaceChildren(element("h3", "Invoice preview"), button("Edit batch", financeBulkInvoices));
+      preview.forEach((row, index) => {
+        panel.append(element("p", [invoices[index].reference, row.student, row.roll_number,
+          reportMoney(invoices[index].amount_paise), labelFor(row.status)].filter(Boolean).join(" · ")));
+      });
+      if (preview.every(row => ["ready", "already_issued"].includes(row.status))) {
+        panel.append(button("Issue " + preview.length + " invoices", async () => {
+          await api(path, "POST", batch);
+          await financeLedgerPanel("finance");
+          message.textContent = "Invoice batch issued.";
+        }));
+      }
+    }));
 }
 
 async function financeInvoiceForm(term = "") {
@@ -1165,7 +1344,10 @@ async function financeReconciliation(role, from = "", through = "") {
     button("Back to ledger",() => financeLedgerPanel(role)),
     form("View reconciliation",[start,end],data => financeReconciliation(role,data.from_on,data.through_on)));
   if (!from || !through) return;
-  const rows = await api("/finance/reconciliation?" + new URLSearchParams({from_on:from,through_on:through}));
+  const range = new URLSearchParams({from_on:from,through_on:through});
+  const rows = await api("/finance/reconciliation?" + range);
+  panel.append(button("Export reconciliation CSV", () => downloadStaffFile(
+    "/finance/reconciliation/export?" + range, "finance-reconciliation.csv")));
   if (!rows.length) panel.append(element("p","No transactions in this date range."));
   for (const row of rows) {
     panel.append(element("p",[labelFor(row.method),labelFor(row.mode),labelFor(row.status),
@@ -1780,4 +1962,81 @@ async function attendanceRoster(id) {
     await attendanceDraftsPanel();
     message.textContent = "Attendance published.";
   }));
+}
+
+const staffRecovery = document.querySelector("#staff-recovery");
+function showStaffRecoveryLink() {
+  staffRecovery.replaceChildren(button("Forgot password?", showStaffRecoveryRequest));
+}
+
+function showStaffRecoveryRequest() {
+  staffRecovery.replaceChildren(form("Send recovery code", [
+    fillField("Institution code", "institution", login.elements.institution.value),
+    fillField("Email or staff ID", "identifier", login.elements.identifier.value),
+  ], async (data) => {
+    const {challenge} = await api("/auth/recovery", "POST", data);
+    staffRecovery.replaceChildren(
+      element("p", "If this account is eligible, a recovery code has been sent."),
+      form("Reset password", [
+        field("One-use recovery code", "code"), field("New password", "password", "password"),
+      ], async (reset) => {
+        await api("/auth/recovery/reset", "POST", {challenge, ...reset});
+        showStaffRecoveryLink();
+        message.textContent = "Password reset. Sign in with your new password.";
+      }),
+      button("Back to sign in", showStaffRecoveryLink));
+  }), button("Back to sign in", showStaffRecoveryLink));
+}
+
+showStaffRecoveryLink();
+
+async function staffMfaPanel() {
+  panel.replaceChildren(element("h3", "Authenticator"), button("Generate setup key", async () => {
+    const setup = await api("/auth/mfa/setup", "POST");
+    panel.replaceChildren(element("h3", "Set up authenticator"),
+      element("p", "Add this key to your authenticator app as a time-based code. The setup key expires in five minutes."),
+      element("p", setup.secret),
+      form("Confirm authenticator", [
+        field("Current password", "password", "password"),
+        field("Code from the new authenticator", "new_code"),
+        fillField("Recovery code (required when replacing an authenticator)", "current_factor", "", "password", false),
+      ], async data => {
+        const {recovery_codes} = await api("/auth/mfa/confirm", "POST", {
+          ...data, setup_token: setup.setup_token, current_factor: data.current_factor || null,
+        });
+        const list = element("ul");
+        for (const code of recovery_codes) list.append(element("li", code));
+        panel.replaceChildren(element("h3", "Save your one-use recovery codes"),
+          element("p", "Store these codes somewhere secure. Sign in again after confirming setup."),
+          list, button("Return to sign in", reset));
+      }));
+  }));
+}
+
+async function targetedNoticePanel(role) {
+  const path = "/targeted-notices";
+  const notices = await api(path);
+  panel.replaceChildren(element("h3", "Targeted notices"));
+  const audience = role === "management" ? "program" : role === "mentor" ? "mentees" : "course";
+  const options = audience === "program" ? (await api("/admissions/programs")).map(row => [row.id,row.name])
+    : audience === "course" ? (await api("/faculty-dashboard")).map(row => [row.offering_id,row.title])
+    : [["", "My assigned mentees"]];
+  if (options.length) panel.append(form("Publish or schedule portal notice", [
+    choices("Audience", "scope_id", options),
+    field("Title", "subject"), field("Message", "message", "textarea"),
+    fillField("Schedule date and time (blank sends now)", "schedule", "", "datetime-local", false),
+  ], async data => {
+    await api(path, "POST", {id: crypto.randomUUID(), audience_code: audience,
+      scope_id: data.scope_id || null, subject: data.subject, message: data.message,
+      schedule: data.schedule ? new Date(data.schedule).toISOString() : null});
+    await targetedNoticePanel(role);
+  }));
+  if (!notices.length) panel.append(element("p", "No targeted notices."));
+  for (const notice of notices) {
+    const card = element("article");
+    card.append(element("h4", notice.title),
+      element("p", labelFor(notice.audience) + " · " + new Date(notice.published_at).toLocaleString()),
+      element("p", notice.recipients + " recipients · " + notice.delivered + " delivered · " + notice.read_count + " read"));
+    panel.append(card);
+  }
 }

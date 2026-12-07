@@ -32,6 +32,21 @@ class StaffLeaveDecision(BaseModel):
     reason: Note
 
 
+class LeaveBalanceAdjustment(BaseModel):
+    id: UUID
+    employee: UUID
+    year_no: Annotated[int, Field(ge=2000, le=2100)]
+    category: Literal["annual", "sick", "personal"]
+    change_days: Annotated[int, Field(ge=-366, le=366)]
+    explanation: Note
+
+    @model_validator(mode="after")
+    def nonzero_change(self):
+        if not self.change_days:
+            raise ValueError("Enter a nonzero number of calendar days.")
+        return self
+
+
 class PayrollInputCreate(BaseModel):
     id: UUID
     employee_id: UUID

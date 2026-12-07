@@ -1,11 +1,13 @@
 """Tenant-scoped admissions commands and one-use applicant credentials."""
 
+import hmac
 import re
 import secrets
+from datetime import timedelta
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, StringConstraints, field_validator
+from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, field_validator, model_validator
 from sqlalchemy import Connection, text
 
 from app.modules import auth, staff_workflows
@@ -29,6 +31,48 @@ class Lead(BaseModel):
         if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
             raise ValueError("Enter an email address.")
         return value.lower()
+
+
+class PublicInquiry(BaseModel):
+    id: UUID
+    program_id: UUID
+    full_name: ShortText
+    email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254)]
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        return Lead.normalize_email(value)
+
+
+class PublicRoute(BaseModel):
+    counselor_id: UUID | None = None
+    enabled: bool
+
+    @model_validator(mode="after")
+    def require_counselor(self):
+        if self.enabled and self.counselor_id is None:
+            raise ValueError("Choose an active admissions counselor.")
+        return self
+
+
+class Interview(BaseModel):
+    starts_at: AwareDatetime
+    ends_at: AwareDatetime
+    location: ShortText
+
+    @model_validator(mode="after")
+    def validate_duration(self):
+        if not timedelta() < self.ends_at - self.starts_at <= timedelta(hours=4):
+            raise ValueError("Interview duration must be between zero and four hours.")
+        return self
+
+
+def submit_inquiry(connection: Connection, campus: str, body: PublicInquiry, peer: str, secret: str, demo: bool) -> str:
+    digest = hmac.digest(secret.encode(), ("public-admissions:" + peer).encode(), "sha256")
+    return connection.scalar(text("""
+        SELECT portal.submit_public_admission(:campus,:program_id,:id,:full_name,:email,:peer,:demo)
+    """), {"campus": campus.lower(), "peer": digest, "demo": demo, **body.model_dump()})
 
 
 class Transition(BaseModel):
@@ -129,6 +173,13 @@ def offer(connection: Connection, admission: UUID, body: Offer) -> TokenGrant:
         SELECT portal.prepare_admission_offer(:id,:roll_number,:fee_paise,:digest)
     """), {"id": admission, "digest": auth.digest(token), **body.model_dump()}))
     return TokenGrant(admission_id=admission, token=token)
+
+
+def grant_status_access(connection: Connection, admission: UUID) -> TokenGrant:
+    token = secrets.token_urlsafe(32)
+    staff_workflows.require_ok(connection.scalar(text("SELECT portal.grant_admission_status(:id,:digest)"),
+                                                {"id": admission, "digest": auth.digest(token)}))
+    return TokenGrant(admission_id=admission, token=token, expires_in=30 * 24 * 60 * 60)
 
 
 def accept_offer(connection: Connection, admission: UUID, token: str) -> None:

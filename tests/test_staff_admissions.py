@@ -1,6 +1,7 @@
 import base64
 import os
 import secrets
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -30,7 +31,7 @@ def test_admissions_offer_payment_and_enrollment_share_student_records():
             JOIN portal.courses c ON (c.institution_id,c.id)=(o.institution_id,o.course_id)
             WHERE o.institution_id=:campus AND o.published ORDER BY o.id LIMIT 1
         """), {"campus": campus_id}).one()
-        add_staff(connection, campus_id, "counselor", "Counselor", password, ("admissions","management"))
+        counselor_id = add_staff(connection, campus_id, "counselor", "Counselor", password, ("admissions","management"))
         add_staff(connection, campus_id, "other", "Other Counselor", password, ("admissions",))
         add_staff(connection, campus_id, "manager", "Manager", password, ("management",))
         add_staff(connection, campus_id, "finance", "Accountant", password, ("finance",))
@@ -95,12 +96,33 @@ def test_admissions_offer_payment_and_enrollment_share_student_records():
             assert client.get(document, headers=counselor).content.startswith(b"%PDF")
             assert client.put(document+"/review", json={"state":"verified"}, headers=counselor).status_code == 204
         move("documents_verified")
+        starts = datetime.now(UTC) + timedelta(hours=1)
+        detail = {"starts_at": starts.isoformat(), "ends_at": (starts+timedelta(minutes=30)).isoformat(),
+                  "location": "Synthetic Room"}
+        interview = path+"/interview"
+        assert client.put(interview,headers=other,json=detail).status_code == 404
+        assert client.put(interview,headers=counselor,json=detail).status_code == 204
+        assert client.put(interview,headers=counselor,json={**detail,"location":"New synthetic room"}).status_code == 204
+        assert client.get(interview,headers=manager).json()["location"] == "New synthetic room"
+        assert client.get(interview,headers=outsider).json() is None
+        code_path = path + "/status-code"
+        assert client.put(code_path,headers=other).status_code == 404
+        earlier_code = client.put(code_path,headers=counselor).raise_for_status().json()["token"]
+        status_code = client.put(code_path,headers=counselor).raise_for_status().json()["token"]
+        assert client.post(public+"/status", json={"token":earlier_code}).status_code == 404
+        public_status = client.post(public+"/status", json={"token":status_code}).raise_for_status().json()
+        assert public_status["stage"] == "documents_verified" and public_status["interview_location"] == "New synthetic room"
+        assert "email" not in public_status
         move("interviewed")
         move("selected", self_manager, 409)
         move("selected", manager)
         offer = client.put(path+"/offer", headers=counselor, json={"roll_number":"ADM-001","fee_paise":9500})
         assert offer.status_code == 200
         token = offer.json()["token"]
+        assert client.get(path+"/offer.pdf",headers=outsider).status_code == 404
+        letter = client.get(path+"/offer.pdf",headers=counselor).raise_for_status()
+        assert letter.content.startswith(b"%PDF") and b"Admission Offer" in letter.content
+        assert token.encode() not in letter.content
         assert client.post(public+"/accept", json={"token":secrets.token_urlsafe(32)}).status_code == 404
         assert client.post(public+"/accept", json={"token":token}).status_code == 204
         assert client.post(public+"/accept", json={"token":token}).status_code == 404
@@ -135,7 +157,25 @@ def test_admissions_offer_payment_and_enrollment_share_student_records():
         [entry] = client.get(base, headers=manager).raise_for_status().json()
         assert entry["stage"] == "enrolled" and entry["fees_due_paise"] == 0 and entry["claimed"]
         assert entry["id"] == admission_id
+        assert client.post(public+"/status", json={"token":status_code}).json()["stage"] == "enrolled"
         audit = client.get("/api/v1/staff/audit", headers=manager).raise_for_status().json()
         assert sum(row["module"]=="admissions" and row["action"]=="enroll" for row in audit) == 1
+        assert sum(row["action"]=="download_offer" for row in audit) == 1
+
+        route = base + f"/public-routes/{program}"
+        public_base = "/api/v1/public/admissions/"
+        settings = {"enabled":True,"counselor_id":str(counselor_id)}
+        assert client.put(route,headers=outsider,json=settings).status_code == 404
+        assert client.put(route,headers=manager,json=settings).status_code == 204
+        assert client.get(public_base+campus+"/programs").json()[0]["id"] == str(program)
+        assert client.get(public_base+foreign+"/programs").json() == []
+        inquiry = {"id":str(uuid4()),"program_id":str(program),"full_name":"New inquiry","email":"inquiry@example.test"}
+        assert client.post(public_base+foreign+"/inquiries",json=inquiry).status_code == 404
+        for _ in range(2):
+            assert client.post(public_base+campus+"/inquiries",json=inquiry).status_code == 202
+        entries = client.get(base,headers=counselor).json()
+        assert sum(row["source"]=="website" and row["stage"]=="inquiry" for row in entries) == 1
+        assert client.put(route,headers=manager,json={"enabled":False}).status_code == 204
+        assert client.get(public_base+campus+"/programs").json() == []
 
     owner.dispose()
