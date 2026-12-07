@@ -1,8 +1,10 @@
-import os
+import csv
 import json
+import os
 from contextlib import asynccontextmanager
 from datetime import date
 from hashlib import sha256
+from io import StringIO
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
@@ -300,11 +302,28 @@ def create_app(
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
             active_staff(connection, credentials, ("mentor",))
-            profile = connection.scalar(text("SELECT portal.mentee_academic_profile(:student)"),
+            profile = connection.scalar(text("SELECT portal.mentee_student_overview(:student)"),
                                         {"student": student_id})
             if profile is None:
                 raise HTTPException(404, "Student is unavailable in your mentor workspace")
             return profile
+
+    @app.get("/api/v1/staff/mentor-risk-alerts")
+    def mentor_risk_alerts(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("mentor",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.mentees_at_risk()")
+
+    @app.post("/api/v1/staff/mentees/{student_id}/guardian-followups", status_code=204)
+    def staff_schedule_guardian_followup(student_id: UUID, body: staff_workflows.GuardianFollowup,
+                                         credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("mentor",))
+            outcome = connection.scalar(text(
+                "SELECT portal.schedule_guardian_followup(:id,:student,:note,:follow_up_at,:channel,:authorization_reference)"
+            ), {"student": student_id, **body.model_dump()})
+            staff_workflows.require_ok(outcome)
 
     @app.get("/api/v1/staff/management/mentor-policy", response_model=staff_operations.MentorRiskPolicy)
     def mentor_risk_policy(credentials: Bearer, response: Response):
@@ -1478,6 +1497,20 @@ def create_app(
         with engine.begin() as connection:
             active_staff(connection, credentials, ("management",))
             return staff_operations.rows(connection, "SELECT * FROM portal.management_work_counts()")
+
+    @app.get("/api/v1/staff/management/work-summary.csv")
+    def export_management_work_summary(credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            counters = staff_operations.rows(connection, "SELECT * FROM portal.management_work_counts()")
+        output = StringIO(newline="")
+        writer = csv.writer(output)
+        writer.writerow(("category", "open_count"))
+        writer.writerows((row["category"], row["total"]) for row in counters)
+        return Response(output.getvalue(), media_type="text/csv", headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": 'attachment; filename="operations-summary.csv"',
+        })
 
     @app.get("/api/v1/staff/management/work/{category}")
     def management_work_queue(category: Literal["approvals", "admissions", "payments", "support"],

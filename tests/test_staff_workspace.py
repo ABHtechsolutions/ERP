@@ -88,6 +88,76 @@ def test_staff_session_has_one_active_tenant_role():
                           headers=bearer(mentor)).status_code == 204
         assert client.get(cases, headers=bearer(mentor)).json()[0]["resolved_at"] is not None
 
+        guardian_path = f"{mentees_path}/{north_peer.student_id}/guardian-followups"
+        followup = {"id": str(uuid4()), "note": "Synthetic call", "channel": "phone",
+                    "authorization_reference": "Synthetic authorization 42",
+                    "follow_up_at": "2035-04-01T09:00:00Z"}
+        assert client.post(guardian_path, headers=bearer(mentor),
+                           json={**followup, "authorization_reference": ""}).status_code == 422
+        assert client.post(f"{mentees_path}/{south.student_id}/guardian-followups",
+                           headers=bearer(mentor), json=followup).status_code == 404
+        for _ in range(2):
+            assert client.post(guardian_path, headers=bearer(mentor), json=followup).status_code == 204
+        assert client.post(guardian_path, headers=bearer(mentor),
+                           json={**followup, "channel": "email"}).status_code == 409
+        overview = client.get(profile_path, headers=bearer(mentor)).raise_for_status().json()
+        assert overview["published_results"] == []
+        [contact] = overview["guardian_followups"]
+        assert contact["id"] == followup["id"] and contact["channel"] == "phone"
+        assert "authorization_reference" not in contact
+        assert client.put(f"/api/v1/staff/mentor-cases/{contact['id']}/resolve",
+                          headers=bearer(mentor)).status_code == 204
+        assert client.get(profile_path, headers=bearer(mentor)).json()["guardian_followups"][0]["resolved_at"]
+
+        alerts = "/api/v1/staff/mentor-risk-alerts"
+        assert client.get(alerts, headers=bearer(professor)).status_code == 401
+        assert client.get(alerts, headers=bearer(mentor)).raise_for_status().json() == []
+        with owner.begin() as connection:
+            connection.execute(text("""
+                INSERT INTO portal.academic_settings(institution_id,minimum_attendance) VALUES(:campus,75)
+            """), {"campus": north.institution_id})
+            connection.execute(text("""
+                WITH department AS (
+                    INSERT INTO portal.departments(institution_id,code,name)
+                    VALUES(:campus,'CSE','Computing') RETURNING id
+                ), year AS (
+                    INSERT INTO portal.academic_years(institution_id,label,starts_on,ends_on)
+                    VALUES(:campus,'Demo Year','2025-07-01','2026-06-30') RETURNING id
+                ), term AS (
+                    INSERT INTO portal.semesters(institution_id,academic_year_id,label)
+                    SELECT :campus,id,'Term 1' FROM year RETURNING id
+                ), course AS (
+                    INSERT INTO portal.courses(institution_id,department_id,code,title,syllabus)
+                    SELECT :campus,id,'CS101','Introduction to Computing','Demo syllabus' FROM department RETURNING id
+                ), offering AS (
+                    INSERT INTO portal.course_offerings(institution_id,course_id,semester_id,published)
+                    SELECT :campus,course.id,term.id,true FROM course CROSS JOIN term RETURNING id,course_id
+                ), session AS (
+                    INSERT INTO portal.class_sessions(institution_id,offering_id,reference,title,starts_at,ends_at,
+                                                      published,attendance_published_at)
+                    SELECT :campus,id,'S1','Demo class',now()-interval '2 hours',now()-interval '1 hour',
+                           true,now()-interval '30 minutes' FROM offering RETURNING id,offering_id
+                )
+                INSERT INTO portal.enrollments(institution_id,user_id,offering_id,course_id)
+                SELECT :campus,:user,offering.id,offering.course_id FROM offering JOIN session ON session.offering_id=offering.id
+            """), {"campus": north.institution_id, "user": north_peer.user_id})
+            connection.execute(text("""
+                INSERT INTO portal.attendance_marks(institution_id,offering_id,session_id,user_id,status,credit)
+                SELECT institution_id,offering_id,id,:user,'absent',0
+                FROM portal.class_sessions WHERE institution_id=:campus
+            """), {"campus": north.institution_id, "user": north_peer.user_id})
+            connection.execute(text("""
+                INSERT INTO portal.term_results(institution_id,user_id,semester_id,version,gpa_scale,sgpa,published_at)
+                SELECT institution_id,:user,id,1,10,8,now() FROM portal.semesters WHERE institution_id=:campus
+                UNION ALL
+                SELECT institution_id,:user,id,2,10,9,NULL FROM portal.semesters WHERE institution_id=:campus
+            """), {"campus": north.institution_id, "user": north_peer.user_id})
+        overview = client.get(profile_path, headers=bearer(mentor)).raise_for_status().json()
+        assert [(result["version"], result["sgpa"]) for result in overview["published_results"]] == [(1, 8)]
+        [risk] = client.get(alerts, headers=bearer(mentor)).raise_for_status().json()
+        assert risk["student_id"] == str(north_peer.student_id)
+        assert risk["attendance_risk"] and not risk["assignment_risk"]
+
         south_token = client.post(staff_login, json={**credentials, "institution": south.institution}).json()["access_token"]
         management = choose(south_token, "management").json()["access_token"]
         assert client.get(dashboard, headers=bearer(management)).json()["metrics"]["Students"] == 2

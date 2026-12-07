@@ -16,6 +16,7 @@ const nav = document.querySelector("#workflow-nav");
 const panel = document.querySelector("#workflow-panel");
 let access;
 let refresh;
+let mentorRiskTimer;
 
 async function api(path, method = "GET", body) {
   const token = access;
@@ -80,9 +81,20 @@ function addTool(label, description, handler) {
   arrow.setAttribute("aria-hidden", "true");
   card.append(text, arrow);
   cards.append(card);
+  return card;
+}
+
+async function showMentorRisk(label) {
+  try {
+    const alerts = await api("/mentor-risk-alerts");
+    label.textContent = alerts.length ? "Risk alerts (" + alerts.length + ")" : "Risk alerts";
+  } catch {
+    label.textContent = "Risk alerts";
+  }
 }
 
 function render(data) {
+  clearInterval(mentorRiskTimer);
   document.querySelector("#welcome").textContent = data.name;
   document.querySelector("#initials").textContent = data.name.trim().split(/\s+/)
     .slice(0, 2).map(word => Array.from(word)[0]).join("").toUpperCase();
@@ -118,7 +130,16 @@ function render(data) {
     if (["admissions", "management", "finance"].includes(role)) {
       addTool("Admissions", "Applications, offers, and enrollment", () => admissionsPanel(role));
     }
-    if (role === "mentor") addTool("Mentees", "View assigned students and follow-ups", menteesPanel);
+    if (role === "mentor") {
+      addTool("Mentees", "View assigned students and follow-ups", menteesPanel);
+      const riskCard = addTool("Risk alerts", "Review attendance and overdue work", mentorRiskPanel);
+      const riskLabel = riskCard.querySelector("strong");
+      void showMentorRisk(riskLabel);
+      mentorRiskTimer = setInterval(() => {
+        if (riskCard.isConnected && access) void showMentorRisk(riskLabel);
+        else clearInterval(mentorRiskTimer);
+      }, 60000);
+    }
     if (role === "user_admin") addTool("Staff accounts", "Invite staff and manage accounts", staffAccountsPanel);
     if (["professor","assistant_professor","hod","academic_coordinator"].includes(role)) {
       addTool("Curriculum", "Author and review course content", () => curriculumPanel(role));
@@ -358,6 +379,21 @@ async function auditPanel() {
   panel.append(list);
 }
 
+async function mentorRiskPanel() {
+  const alerts = await api("/mentor-risk-alerts");
+  panel.replaceChildren(element("h3", "Mentee risk alerts"));
+  if (!alerts.length) panel.append(element("p", "No current risk alerts."));
+  for (const student of alerts) {
+    const card = element("article");
+    const signals = [];
+    if (student.attendance_risk) signals.push("Attendance below the institutional minimum");
+    if (student.assignment_risk) signals.push("Overdue work meets the configured threshold");
+    card.append(element("h4", student.full_name), element("p", signals.join(" · ")),
+      button("Student 360", () => mentorProfile(student)));
+    panel.append(card);
+  }
+}
+
 async function menteesPanel() {
   const students = await api("/mentees");
   panel.replaceChildren(element("h3", "Assigned mentees"));
@@ -488,14 +524,16 @@ async function pdfBody(file) {
   return { attachment: { filename: "upload.pdf", data: encoded } };
 }
 
-async function downloadPdf(path) {
+async function downloadStaffFile(path, filename) {
   const token = access;
   const result = await fetch("/api/v1/staff" + path, { headers: { Authorization: "Bearer " + token } });
-  if (!result.ok || token !== access) throw new Error("The PDF is unavailable.");
-  const url = URL.createObjectURL(await result.blob());
+  if (!result.ok) throw new Error("The download is unavailable.");
+  const contents = await result.blob();
+  if (token !== access) throw new Error("The active workspace changed.");
+  const url = URL.createObjectURL(contents);
   const link = element("a");
   link.href = url;
-  link.download = "admission-document.pdf";
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -565,7 +603,7 @@ async function admissionDetails(role, id) {
       const row = element("article");
       const filePath = path + "/documents/" + document.id;
       row.append(element("p", labelFor(document.kind) + " · " + labelFor(document.state)),
-        button("Download", () => downloadPdf(filePath)));
+        button("Download", () => downloadStaffFile(filePath, "admission-document.pdf")));
       if (role === "admissions" && document.state === "pending") {
         for (const state of ["verified", "rejected"]) {
           row.append(button(state === "verified" ? "Verify" : "Reject", async () => {
@@ -1348,7 +1386,8 @@ const managementQueueLabels = {
 
 async function managementWork() {
   const counters = await api("/management/work");
-  panel.replaceChildren(element("h3", "Operations queues"));
+  panel.replaceChildren(element("h3", "Operations queues"),
+    button("Export summary CSV", () => downloadStaffFile("/management/work-summary.csv", "operations-summary.csv")));
   for (const counter of counters) {
     const card = element("article");
     card.append(element("h4", managementQueueLabels[counter.category]), element("p", String(counter.total)),
@@ -1395,6 +1434,32 @@ async function mentorProfile(student) {
   if (!data.courses.length) courses.append(element("p", "No published course enrollments."));
   for (const course of data.courses) courses.append(element("p", course.code + " · " + course.title + " · " + course.term));
   panel.append(courses);
+  const results = element("article");
+  results.append(element("h4", "Published result history"));
+  if (!data.published_results.length) results.append(element("p", "No published results."));
+  for (const result of data.published_results) {
+    results.append(element("p", [result.term, "Version " + result.version,
+      result.sgpa == null ? null : "SGPA " + result.sgpa,
+      result.cgpa == null ? null : "CGPA " + result.cgpa, result.promotion_status].filter(Boolean).join(" · ")));
+  }
+  const followups = element("article");
+  followups.append(element("h4", "Guardian follow-ups"));
+  for (const item of data.guardian_followups) {
+    followups.append(element("p", [item.channel, new Date(item.follow_up_at).toLocaleString(),
+      item.resolved_at ? "Resolved" : "Scheduled"].join(" · ")));
+  }
+  followups.append(form("Schedule guardian follow-up", [
+    field("Approved contact channel (phone, email, or meeting)", "channel"),
+    field("Institutional authorization reference", "authorization_reference"),
+    field("Date and time", "follow_up_at", "datetime-local"),
+    field("Private follow-up note", "note", "textarea"),
+  ], async (entry) => {
+    await api("/mentees/" + student.student_id + "/guardian-followups", "POST", {
+      ...entry, id: crypto.randomUUID(), follow_up_at: new Date(entry.follow_up_at).toISOString(),
+    });
+    await mentorProfile(student);
+  }));
+  panel.append(results, followups);
 }
 
 async function mentorRiskPolicy() {

@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import HTTPException
-from pydantic import BaseModel, StringConstraints, model_validator
+from pydantic import AwareDatetime, BaseModel, StringConstraints, model_validator
 from sqlalchemy import Connection, text
 
 Kind = Literal["course_publication", "result_publication", "institution_notice"]
@@ -91,6 +91,14 @@ class MentorCase(BaseModel):
         if self.follow_up_at is not None and self.follow_up_at.utcoffset() is None:
             raise ValueError("Include a time zone for the follow-up.")
         return self
+
+
+class GuardianFollowup(BaseModel):
+    id: UUID
+    note: Reason
+    follow_up_at: AwareDatetime
+    channel: Literal["phone", "email", "meeting"]
+    authorization_reference: Title
 
 
 def mentees(connection: Connection) -> list[dict]:

@@ -128,6 +128,14 @@ def test_curriculum_attendance_and_course_discussions():
         assert client.get(work,headers=head).status_code==403
         counts={entry["category"]:entry["total"] for entry in client.get(work,headers=manager).raise_for_status().json()}
         assert counts["approvals"]==1
+        export_path = work + "-summary.csv"
+        assert client.get(export_path, headers=head).status_code == 403
+        report = client.get(export_path, headers=manager).raise_for_status()
+        assert report.headers["cache-control"] == "no-store"
+        assert report.headers["content-disposition"] == 'attachment; filename="operations-summary.csv"'
+        assert report.text.splitlines() == ["category,open_count", *(
+            f"{category},{count}" for category, count in counts.items()
+        )]
         page=client.get(work+"/approvals",headers=manager,params={"limit":1}).raise_for_status().json()
         assert [item["id"] for item in page["items"]]==[request_id]
         assert page["total"]==counts["approvals"]
