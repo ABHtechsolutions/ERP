@@ -198,14 +198,11 @@ def create_app(
         with engine.begin() as connection:
             return staff.select_role(connection, staff_identity(connection, credentials), body.binding_id, secret)
 
-    @app.get("/api/v1/staff/dashboard", response_model=staff.Role)
+    @app.get("/api/v1/staff/dashboard", response_model=staff.Dashboard)
     def staff_dashboard(credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
-            active = staff.workspace(connection, staff_identity(connection, credentials)).active_role
-            if active is None:
-                raise HTTPException(403, "Select an active staff role")
-            return active
+            return staff.dashboard(connection, staff_identity(connection, credentials))
 
     @app.get("/api/v1/auth/setup")
     def account_setup_status(credentials: Bearer, response: Response):

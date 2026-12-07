@@ -3,6 +3,7 @@ const workspace = document.querySelector("#workspace");
 const roles = document.querySelector("#roles");
 const dashboard = document.querySelector("#dashboard");
 const message = document.querySelector("#message");
+const metrics = document.querySelector("#metrics");
 let access;
 let refresh;
 
@@ -25,6 +26,7 @@ function render(data) {
   roles.firstChild.disabled = true;
   for (const role of data.roles) roles.add(new Option(role.title, role.id));
   roles.value = data.active_role?.id ?? "";
+  metrics.replaceChildren();
   dashboard.textContent = data.active_role ? data.active_role.title + " dashboard" : "";
 }
 
@@ -32,6 +34,14 @@ async function selectRole(id) {
   const result = await api("/workspace/role", "PUT", { binding_id: id });
   access = result.access_token;
   render(result.workspace);
+  const data = await api("/dashboard");
+  for (const [label, value] of Object.entries(data.metrics)) {
+    const term = document.createElement("dt");
+    const count = document.createElement("dd");
+    term.textContent = label;
+    count.textContent = String(value);
+    metrics.append(term, count);
+  }
 }
 
 function reset() {

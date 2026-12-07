@@ -45,6 +45,11 @@ def main():
             "professor", "assistant_professor", "mentor", "hod", "management", "admissions",
             "finance", "exam_cell", "academic_coordinator", "hr", "support", "hostel_transport", "user_admin",
         )])
+        connection.execute(text("""
+            INSERT INTO portal.staff_mentee_scope (institution_id, user_id, binding_id, student_user_id)
+            SELECT institution_id, user_id, id, :mentee FROM portal.staff_role_bindings
+            WHERE institution_id = :campus AND user_id = :user AND role = 'mentor'
+        """), {**params, "mentee": student.user_id})
     engine.dispose()
     print(f"Institution: {student.institution}")
     print(f"Student ID: {student.roll}")

@@ -12,7 +12,7 @@ def test_staff_session_has_one_active_tenant_role():
     owner = create_engine(os.environ["PORTAL_TEST_OWNER_URL"])
     assert owner.url.database == "student_portal_test"
     password = secrets.token_urlsafe(24)
-    north, _, south, _ = seed(owner, "staff-" + secrets.token_hex(4), password)
+    north, north_peer, south, _ = seed(owner, "staff-" + secrets.token_hex(4), password)
     bindings = {}
     with owner.begin() as connection:
         for account, roles in ((north, ("professor", "mentor")), (south, ("management",))):
@@ -28,6 +28,11 @@ def test_staff_session_has_one_active_tenant_role():
                     INSERT INTO portal.staff_role_bindings (institution_id, user_id, role)
                     VALUES (:campus, :user, :role) RETURNING id
                 """), {**params, "role": role}).scalar_one())
+        connection.execute(text("""
+            INSERT INTO portal.staff_mentee_scope (institution_id, user_id, binding_id, student_user_id)
+            VALUES (:campus, :staff, :binding, :student)
+        """), {"campus": north.institution_id, "staff": north.user_id,
+                "binding": bindings["mentor"], "student": north_peer.user_id})
     with TestClient(create_app(os.environ["PORTAL_TEST_RUNTIME_URL"], secrets.token_urlsafe(48))) as client:
         def bearer(token):
             return {"Authorization": "Bearer " + token}
@@ -59,7 +64,10 @@ def test_staff_session_has_one_active_tenant_role():
         assert client.get(dashboard, headers=bearer(professor)).json()["code"] == "professor"
         mentor = choose(professor, "mentor").json()["access_token"]
         assert client.get(dashboard, headers=bearer(professor)).status_code == 401
-        assert client.get(dashboard, headers=bearer(mentor)).json()["code"] == "mentor"
+        assert client.get(dashboard, headers=bearer(mentor)).json()["metrics"] == {"Assigned mentees": 1}
+        south_token = client.post(staff_login, json={**credentials, "institution": south.institution}).json()["access_token"]
+        management = choose(south_token, "management").json()["access_token"]
+        assert client.get(dashboard, headers=bearer(management)).json()["metrics"]["Students"] == 2
 
         rotated = client.post("/api/v1/staff/auth/refresh",
                               json={"refresh_token": tokens["refresh_token"]})

@@ -103,3 +103,19 @@ def select_role(connection: Connection, identity: auth.Identity, binding_id: UUI
     selected = current.model_copy(update={"active_role": role})
     return Access(access_token=auth.make_access(replace(identity, role_version=version), jwt_secret),
                   workspace=selected)
+
+
+class Dashboard(Role):
+    metrics: dict[str, int]
+
+
+def dashboard(connection: Connection, identity: auth.Identity) -> Dashboard:
+    active = workspace(connection, identity).active_role
+    if active is None:
+        raise HTTPException(403, "Select an active staff role")
+    metrics = connection.execute(text("""
+        SELECT portal.staff_dashboard_metrics(:session, :version)
+    """), session_params(identity)).scalar_one()
+    if metrics is None:
+        raise auth.unauthorized()
+    return Dashboard(**active.model_dump(), metrics=metrics)

@@ -112,6 +112,6 @@ The local recovery flow writes a code to `.demo/recovery/<challenge-id>.txt` for
 
 ## Staff Portal development
 
-The shared application serves the Staff demo at `/demo/staff` when demo mode is enabled. Staff sessions have their own token audience and one selected role binding at a time. The current Staff demo shows sign-in and workspace selection. Operational dashboards and grants are separate follow-up work.
+The shared application serves the Staff demo at `/demo/staff` when demo mode is enabled. Staff sessions have their own token audience and one selected role binding at a time. The Staff demo includes sign-in, workspace selection and initial scoped counts. Faculty offering, mentor student and academic department scopes require explicit allocations. Operational workflows are pending.
 
 For the isolated demo, start a separate native PostgreSQL cluster with a private socket directory such as `/private/tmp/abh-staff-demo-local` and no TCP listener. Create `portal_owner` and `portal_app` roles without superuser or RLS bypass and create `staff_portal_demo` owned by `portal_owner`. Set the owner and runtime URLs to that database via the private socket. Set a distinct high-entropy `PORTAL_JWT_SECRET`, `PORTAL_ENV=development` and `PORTAL_DEMO_ENABLED=1`. Run `alembic upgrade head`, then `python -m scripts.seed_staff_demo`. Save the generated fictional credentials in a private local file. Run `uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8011` and open `/demo` or `/demo/staff` on that port.
