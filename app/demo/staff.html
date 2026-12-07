@@ -3,30 +3,90 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ABH Staff Portal</title>
+  <meta name="theme-color" content="#14352e">
+  <title>Staff Portal · ABH College Ultimate Portal</title>
   <link rel="stylesheet" href="/demo/assets/staff.css">
   <script src="/demo/assets/staff.js" defer></script>
 </head>
-<body>
-  <main>
-    <a href="/demo">Student Portal</a>
-    <h1>Staff Portal</h1>
-    <form id="login">
-      <label>Institution <input name="institution" required autocomplete="organization"></label>
-      <label>Email or staff ID <input name="identifier" required autocomplete="username"></label>
-      <label>Password <input name="password" required type="password" autocomplete="current-password"></label>
-      <button>Sign in</button>
-    </form>
-    <section id="workspace" hidden>
-      <p id="welcome"></p>
-      <label>Active role <select id="roles"></select></label>
-      <h2 id="dashboard"></h2>
-      <dl id="metrics"></dl>
+<body class="staff-page">
+  <div id="sign-in-screen" class="sign-in">
+    <header class="public-header">
+      <div class="staff-brand">
+        <span class="brand-mark" aria-hidden="true">ABH</span>
+        <span><strong>College Ultimate Portal</strong><small>ABH Tech Solutions</small></span>
+      </div>
+      <a class="portal-link" href="/demo">Student Portal <span aria-hidden="true">↗</span></a>
+    </header>
+    <main class="sign-in-layout">
+      <section class="sign-in-story" aria-labelledby="staff-title">
+        <div class="story-copy">
+          <p class="section-label">College operations</p>
+          <h1 id="staff-title">Staff Portal</h1>
+          <p>Access your teaching, academic, or administrative workspace with your college staff account.</p>
+        </div>
+        <div class="story-art" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div class="story-footer">ABH College Ultimate Portal</div>
+      </section>
+      <section class="sign-in-card" aria-labelledby="login-title">
+        <div class="sign-in-card-content">
+          <p class="section-label">Staff access</p>
+          <h2 id="login-title">Sign in</h2>
+          <p class="intro">Enter your institution code and staff credentials.</p>
+          <form id="login" class="sign-in-form">
+            <label for="staff-institution">Institution code</label>
+            <input id="staff-institution" name="institution" required maxlength="64" autocomplete="organization" spellcheck="false" autocapitalize="none">
+            <label for="staff-identifier">Email or staff ID</label>
+            <input id="staff-identifier" name="identifier" required maxlength="254" autocomplete="username" spellcheck="false" autocapitalize="none">
+            <label for="staff-password">Password</label>
+            <div class="password-field">
+              <input id="staff-password" name="password" required maxlength="256" type="password" autocomplete="current-password">
+              <button id="show-password" type="button" aria-pressed="false" aria-controls="staff-password">Show</button>
+            </div>
+            <button class="primary-button" type="submit">Sign in <span aria-hidden="true">→</span></button>
+          </form>
+          <div id="sign-in-feedback"><p id="message" class="staff-message" role="status" hidden></p></div>
+          <p class="invitation-link">Have an invitation? <a href="/demo/applicant">Set up your account</a></p>
+        </div>
+      </section>
+    </main>
+    <footer class="public-footer">ABH Tech Solutions <span>Local demo · Fictional data</span></footer>
+  </div>
+
+  <div id="workspace" class="workspace-shell" hidden>
+    <aside class="staff-sidebar" aria-label="Staff navigation">
+      <div class="staff-brand">
+        <span class="brand-mark" aria-hidden="true">ABH</span>
+        <span><strong>Staff Portal</strong><small>College Ultimate Portal</small></span>
+      </div>
       <nav id="workflow-nav" aria-label="Staff workflows"></nav>
-      <section id="workflow-panel" aria-live="polite"></section>
-      <button id="logout" type="button">Sign out</button>
-    </section>
-    <p id="message" role="status"></p>
-  </main>
+      <a class="sidebar-portal" href="/demo">Student Portal <span aria-hidden="true">↗</span></a>
+    </aside>
+    <div class="workspace-main">
+      <header class="workspace-header">
+        <div class="workspace-person"><span id="initials" aria-hidden="true"></span><strong id="welcome"></strong></div>
+        <div class="workspace-controls">
+          <label for="roles">Active role</label>
+          <select id="roles"></select>
+          <button id="logout" class="quiet-button" type="button">Sign out</button>
+        </div>
+      </header>
+      <main class="workspace-content">
+        <div id="workspace-feedback"></div>
+        <section id="overview">
+          <header class="overview-banner">
+            <p class="section-label">Staff workspace</p>
+            <h1 id="dashboard">Choose your workspace</h1>
+            <p id="workspace-description">Select an active role to see its dashboard and tools.</p>
+          </header>
+          <dl id="metrics"></dl>
+          <section id="workspace-tools" class="workspace-tools" aria-labelledby="tools-heading" hidden>
+            <h2 id="tools-heading">Workspace tools</h2>
+            <div id="tool-cards"></div>
+          </section>
+        </section>
+        <section id="workflow-panel" aria-live="polite" hidden></section>
+      </main>
+    </div>
+  </div>
 </body>
 </html>

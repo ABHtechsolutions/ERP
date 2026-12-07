@@ -49,6 +49,10 @@ def require_ok(outcome: str) -> None:
 
 
 def request_approval(connection: Connection, body: ApprovalRequest) -> None:
+    if body.kind == "result_publication" and not connection.scalar(
+        text("SELECT portal.check_marks_release(:id)"), {"id": body.target}
+    ):
+        raise HTTPException(409, "Complete marks entry and review before requesting publication")
     require_ok(connection.scalar(text("""
         SELECT portal.request_staff_approval(:id,:kind,:target,:title,:message,:publish_at)
     """), body.model_dump()))

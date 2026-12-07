@@ -1,4 +1,12 @@
 const login = document.querySelector("#login");
+const signInScreen = document.querySelector("#sign-in-screen");
+const loginFeedback = document.querySelector("#sign-in-feedback");
+const workspaceFeedback = document.querySelector("#workspace-feedback");
+const overview = document.querySelector("#overview");
+const cards = document.querySelector("#tool-cards");
+const toolsSection = document.querySelector("#workspace-tools");
+const password = document.querySelector("#staff-password");
+const passwordToggle = document.querySelector("#show-password");
 const workspace = document.querySelector("#workspace");
 const roles = document.querySelector("#roles");
 const dashboard = document.querySelector("#dashboard");
@@ -24,41 +32,116 @@ async function api(path, method = "GET", body) {
   return data;
 }
 
+function setScreen(signedIn) {
+  signInScreen.hidden = signedIn;
+  workspace.hidden = !signedIn;
+  (signedIn ? workspaceFeedback : loginFeedback).append(message);
+}
+
+function showOverview() {
+  overview.hidden = false;
+  panel.hidden = true;
+  panel.replaceChildren();
+  for (const item of nav.children) {
+    if (item.dataset.tool === "Overview") item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
+  }
+}
+
+function addTool(label, description, handler) {
+  const open = async () => {
+    overview.hidden = true;
+    panel.hidden = false;
+    panel.replaceChildren(element("p", "Loading…"));
+    for (const item of nav.children) {
+      if (item.dataset.tool === label) item.setAttribute("aria-current", "page");
+      else item.removeAttribute("aria-current");
+    }
+    try {
+      await handler();
+      const heading = panel.querySelector("h3");
+      if (heading) {
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+      }
+    } catch (error) {
+      panel.replaceChildren(element("h3", label));
+      throw error;
+    }
+  };
+  const menuItem = button(label, open);
+  menuItem.dataset.tool = label;
+  nav.append(menuItem);
+  const card = button("", open);
+  card.className = "tool-card";
+  const text = element("span");
+  text.append(element("strong", label), element("small", description));
+  const arrow = element("span", "→");
+  arrow.setAttribute("aria-hidden", "true");
+  card.append(text, arrow);
+  cards.append(card);
+}
+
 function render(data) {
-  document.querySelector("#welcome").textContent = "Welcome, " + data.name;
+  document.querySelector("#welcome").textContent = data.name;
+  document.querySelector("#initials").textContent = data.name.trim().split(/\s+/)
+    .slice(0, 2).map(word => Array.from(word)[0]).join("").toUpperCase();
   roles.replaceChildren(new Option("Choose your role", ""));
   roles.firstChild.disabled = true;
   for (const role of data.roles) roles.add(new Option(role.title, role.id));
   roles.value = data.active_role?.id ?? "";
   metrics.replaceChildren();
   nav.replaceChildren();
-  panel.replaceChildren();
-  if (data.active_role) {
-    nav.append(button("Approvals", approvalPanel), button("Notifications", inboxPanel),
-      button("My leave", () => leavePanel(false)));
-    if (data.active_role.code === "hr") nav.append(button("Leave review", () => leavePanel(true)));
-    if (["hr", "management"].includes(data.active_role.code)) {
-      nav.append(button("Payroll inputs", () => payrollPanel(data.active_role.code)));
+  cards.replaceChildren();
+  toolsSection.hidden = !data.active_role;
+  const home = button("Overview", showOverview);
+  home.dataset.tool = "Overview";
+  nav.append(home);
+  const role = data.active_role?.code;
+  if (role) {
+    addTool("Approvals", "Submit and review requests", approvalPanel);
+    addTool("Notifications", "Read updates and decisions", inboxPanel);
+    addTool("My leave", "Request leave and see decisions", () => leavePanel(false));
+    if (role === "hr") addTool("Leave review", "Review staff leave requests", () => leavePanel(true));
+    if (["hr", "management"].includes(role)) {
+      addTool("Payroll inputs", "Record or review payroll inputs", () => payrollPanel(role));
     }
-    if (["hostel_transport", "management"].includes(data.active_role.code)) {
-      nav.append(button("Hostel and transport", () => logisticsPanel(data.active_role.code)));
+    if (["hostel_transport", "management"].includes(role)) {
+      addTool("Hostel and transport", "Rooms, routes, and allocations", () => logisticsPanel(role));
     }
-    if (data.active_role.code === "management") nav.append(button("Audit log", auditPanel));
-    if (data.active_role.code === "academic_coordinator") nav.append(button("Timetable and faculty", coordinatorPanel));
-    if (["admissions", "management", "finance"].includes(data.active_role.code)) {
-      nav.append(button("Admissions", () => admissionsPanel(data.active_role.code)));
+    if (role === "management") addTool("Audit log", "Review recorded staff activity", auditPanel);
+    if (role === "academic_coordinator") addTool("Timetable and faculty", "Allocate faculty and schedule classes", coordinatorPanel);
+    if (["admissions", "management", "finance"].includes(role)) {
+      addTool("Admissions", "Applications, offers, and enrollment", () => admissionsPanel(role));
     }
-    if (data.active_role.code === "mentor") nav.append(button("Mentees", menteesPanel));
-    if (data.active_role.code === "user_admin") nav.append(button("Staff accounts", staffAccountsPanel));
-    if (data.active_role.code === "exam_cell") nav.append(button("Exams and hall tickets", examCellPanel));
-    if (["finance","management"].includes(data.active_role.code)) {
-      nav.append(button("Finance", () => financeLedgerPanel(data.active_role.code)));
+    if (role === "mentor") addTool("Mentees", "View assigned students and follow-ups", menteesPanel);
+    if (role === "user_admin") addTool("Staff accounts", "Invite staff and manage accounts", staffAccountsPanel);
+    if (role === "exam_cell") addTool("Exams and hall tickets", "Schedules, eligibility, and tickets", examCellPanel);
+    if (["professor", "assistant_professor", "hod", "exam_cell"].includes(role)) {
+      addTool("Marks and results", "Enter, review, and prepare marks for publication", () => marksPanel(role));
     }
-    if (data.active_role.code === "finance") nav.append(button("Payment review", financePanel));
-    if (data.active_role.code === "support") nav.append(button("Support", supportPanel));
+    if (["finance", "management"].includes(role)) {
+      addTool("Finance", "Invoices, adjustments, and reconciliation", () => financeLedgerPanel(role));
+    }
+    if (role === "finance") addTool("Payment review", "Verify submitted transfer proofs", financePanel);
+    if (role === "support") addTool("Support", "Work on assigned tickets", supportPanel);
   }
-  dashboard.textContent = data.active_role ? data.active_role.title + " dashboard" : "";
+  dashboard.textContent = data.active_role?.title ?? "Choose your workspace";
+  document.querySelector("#workspace-description").textContent = role
+    ? "Open a tool to manage work for this role."
+    : "Select an active role to see its dashboard and tools.";
+  showOverview();
 }
+
+function setPasswordVisibility(visible) {
+  password.type = visible ? "text" : "password";
+  passwordToggle.textContent = visible ? "Hide" : "Show";
+  passwordToggle.setAttribute("aria-pressed", String(visible));
+}
+
+passwordToggle.addEventListener("click", () => setPasswordVisibility(password.type === "password"));
+new MutationObserver(() => { message.hidden = !message.textContent; })
+  .observe(message, { childList: true, characterData: true, subtree: true });
 
 async function selectRole(id) {
   const result = await api("/workspace/role", "PUT", { binding_id: id });
@@ -70,7 +153,9 @@ async function selectRole(id) {
     const count = document.createElement("dd");
     term.textContent = label;
     count.textContent = String(value);
-    metrics.append(term, count);
+    const metric = element("div");
+    metric.append(term, count);
+    metrics.append(metric);
   }
 }
 
@@ -78,12 +163,15 @@ function reset() {
   access = undefined;
   refresh = undefined;
   login.reset();
-  login.hidden = false;
-  workspace.hidden = true;
+  setPasswordVisibility(false);
+  setScreen(false);
 }
 
 login.addEventListener("submit", async (event) => {
   event.preventDefault();
+  message.textContent = "";
+  const submit = login.querySelector("[type=submit]");
+  submit.disabled = true;
   message.textContent = "";
   try {
     const tokens = await api("/auth/login", "POST", Object.fromEntries(new FormData(login)));
@@ -93,11 +181,17 @@ login.addEventListener("submit", async (event) => {
     render(data);
     if (data.roles.length === 1) await selectRole(data.roles[0].id);
     login.reset();
-    login.hidden = true;
-    workspace.hidden = false;
+    setPasswordVisibility(false);
+    setScreen(true);
+    if (data.roles.length === 1) {
+      dashboard.tabIndex = -1;
+      dashboard.focus();
+    } else roles.focus();
   } catch (error) {
     reset();
     message.textContent = error.message;
+  } finally {
+    submit.disabled = false;
   }
 });
 
@@ -1010,5 +1104,73 @@ async function financeReconciliation(role, from = "", through = "") {
   for (const row of rows) {
     panel.append(element("p",[labelFor(row.method),labelFor(row.mode),labelFor(row.status),
       row.payments + " transactions",formatStaffMoney(row.amount_paise)].join(" · ")));
+  }
+}
+
+function scoreField(label, name, current = null) {
+  const wrapper = field(label, name, "number");
+  const input = wrapper.querySelector("input");
+  input.min = "0";
+  input.step = "0.01";
+  if (current !== null) input.value = current;
+  return wrapper;
+}
+
+async function marksPanel(role) {
+  const rows = await api("/marks");
+  panel.replaceChildren(element("h3", "Marks and results"));
+  if (role === "exam_cell") {
+    const candidates = await api("/marks/candidates");
+    if (candidates.length) {
+      panel.append(form("Open a result draft", [
+        choices("Student and term", "target", candidates.map(c => [
+          c.student_id + "/" + c.semester_id, c.roll_number + " · " + c.student + " · " + c.semester,
+        ])),
+        scoreField("Institution GPA scale", "gpa_scale"),
+      ], async (data) => {
+        const [student_id, semester_id] = data.target.split("/");
+        await api("/marks", "POST", {id: crypto.randomUUID(), student_id, semester_id, gpa_scale: data.gpa_scale});
+        await marksPanel(role);
+      }));
+    }
+  }
+  if (!rows.length) panel.append(element("p", "No marks records are assigned to this workspace."));
+  const offeredReviews = new Set();
+  for (const row of rows) {
+    const card = element("article");
+    const status = row.published ? "Published" : row.locked ? "Awaiting Management" : labelFor(row.mark_state);
+    card.append(element("h4", row.student + " · " + row.course_title),
+      element("p", row.roll_number + " · " + row.semester + " · Version " + row.version + " · " + status));
+    if (row.internal_marks != null) card.append(element("p", "Internal: " + row.internal_marks + " / " + row.internal_limit));
+    if (row.external_marks != null) card.append(element("p", "External: " + row.external_marks + " / " + row.external_limit + " · " + row.grade));
+    const update = async (action, data = {}) => {
+      await api("/marks/" + row.result_id + "/offerings/" + row.offering_id, "PUT", {action, ...data});
+      await marksPanel(role);
+    };
+    if (!row.published && !row.locked) {
+      if (role === "exam_cell" && row.mark_state === "unconfigured") {
+        card.append(form("Set marks limits", [scoreField("Maximum internal marks", "value"),
+          scoreField("Maximum external marks", "external_limit")], data => update("limits", data)));
+      }
+      if (["professor", "assistant_professor"].includes(role) && row.mark_state === "draft") {
+        card.append(form("Submit internal marks", [scoreField("Internal marks", "value")], data => update("submit", data)));
+      }
+      if (row.reviewable) {
+        card.append(button("Accept internal marks", () => update("accept")),
+          button("Return for correction", () => update("return")));
+      }
+      if (role === "exam_cell" && ["reviewed", "ready"].includes(row.mark_state)) {
+        card.append(form("Finalize course marks", [scoreField("External marks", "value", row.external_marks),
+          field("Official grade", "grade")], data => update("finalize", data)));
+      }
+      if (row.ready_to_request && !offeredReviews.has(row.result_id)) {
+        offeredReviews.add(row.result_id);
+        card.append(button("Request result publication", async () => {
+          await api("/approvals", "POST", {id: crypto.randomUUID(), kind: "result_publication", target: row.result_id});
+          await marksPanel(role);
+        }));
+      }
+    }
+    panel.append(card);
   }
 }

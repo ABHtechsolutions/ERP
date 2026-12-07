@@ -18,7 +18,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import make_engine, set_identity
-from app.modules import academic_records, account_setup, admissions, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, notifications, quizzes, staff, staff_accounts, staff_exams, staff_finance, staff_operations, staff_workflows, student_documents, student_services, students, support
+from app.modules import academic_records, account_setup, admissions, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, notifications, quizzes, staff, staff_accounts, staff_exams, staff_finance, staff_marks, staff_operations, staff_workflows, student_documents, student_services, students, support
 
 bearer = HTTPBearer(auto_error=False)
 Bearer = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
@@ -1370,6 +1370,37 @@ def create_app(
         with engine.begin() as connection:
             service_access(connection, credentials, "attendance")
             student_services.correct_attendance(connection, session_id, student_id, body)
+
+    @app.get("/api/v1/staff/marks")
+    def marks_queue(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("professor", "assistant_professor", "hod", "exam_cell"))
+            return staff_operations.rows(connection, "SELECT * FROM portal.mark_queue()")
+
+    @app.get("/api/v1/staff/marks/candidates")
+    def marks_candidates(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("exam_cell",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.mark_candidates() LIMIT 200")
+
+    @app.post("/api/v1/staff/marks", status_code=204)
+    def open_marks_draft(body: staff_marks.MarksDraft, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("exam_cell",))
+            staff_operations.run(connection, "SELECT portal.open_marks(:id,:student_id,:semester_id,:gpa_scale)",
+                                 body.model_dump())
+
+    @app.put("/api/v1/staff/marks/{result_id}/offerings/{offering_id}", status_code=204)
+    def update_marks(result_id: UUID, offering_id: UUID, body: staff_marks.MarkCommand, credentials: Bearer):
+        roles = {"limits": ("exam_cell",), "submit": ("professor", "assistant_professor"),
+                 "accept": ("hod", "exam_cell"), "return": ("hod", "exam_cell"), "finalize": ("exam_cell",)}
+        with engine.begin() as connection:
+            active_staff(connection, credentials, roles[body.action])
+            staff_operations.run(connection,
+                "SELECT portal.change_mark(:result,:offering,:action,:value,:external_limit,:grade)",
+                {"result": result_id, "offering": offering_id, **body.model_dump()})
 
     @app.get("/api/v1/staff/exam-cell/offerings")
     def exam_cell_offerings(credentials: Bearer, response: Response):

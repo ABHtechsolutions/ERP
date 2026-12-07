@@ -40,3 +40,28 @@ PDF references use printed document order, counted from page 1. All rows are pro
 | S34 | 12–25, 36–37 | Verify Student Portal regressions from login through support, with staff changes visible only following authorized publication. | Existing regression suite plus integration scenarios. |
 | S35 | 26–27, 34–35, 40 | Verify denial across institutions and between roles and scopes within one institution for UI, API, downloads and database access. | Required before security sign-off. |
 | S36 | Project mandate | Verify backup restore, clean install, integration upgrade and data retention, then demonstrate both logins through one localhost app. | Restored backup verified. Staff implementation and demo pending. |
+
+## Current gap audit
+
+These assessments are for the local Staff release. “Working” describes the verified local acceptance path. “Partial” means at least one acceptance criterion is still open. External dependencies do not waive the corresponding acceptance criteria.
+
+| IDs | Status | Evidence or open work |
+|---|---|---|
+| S01 | Partial | Local Staff email/ID sign-in and role sessions. Staff recovery and MFA/SSO remain open. |
+| S02 | Working | Active-role workspace, stale-token checks, and role revocation covered by the Staff integration tests. |
+| S03–S06 | Partial | Role scopes, invitations, and management decisions are implemented for current workflows. Broader permissions, reporting, and dashboard drill-downs remain open. |
+| S07–S08 | Partial | Assigned mentees, attendance summaries, and private follow-ups are available. Student 360, risk policy, and guardian communication remain open. |
+| S09–S11 | Partial | Course and attendance operations reuse published offerings and scoped assignments. Full curriculum authoring, teaching dashboard, and attendance correction remain open. |
+| S12–S13 | Working | Assignment and quiz authoring, publication, student submission, and review have integration coverage. |
+| S14 | Partial | Existing course notices and student discussion flows. Staff moderation and analytics remain open. |
+| S15–S17 | Partial | Scoped faculty marks entry, independent review, Exam Cell finalization, and Management publication. Other HOD restrictions and institutional grading policy remain open. |
+| S18 | Working | Department-scoped exams, eligibility, ticket issuance, revocation, and protected download. |
+| S19–S21 | Partial | Staff workspaces and assigned admissions pipeline. Public inquiry, applicant updates, and interview scheduling remain open. |
+| S22 | Working | Synthetic offer acceptance, offline payment, enrollment, and one-use Student account activation. |
+| S23–S24 | Partial | Invoices, proof review, receipts, reconciliation, and finance adjustments. Bulk workflows and live payment processing remain open. |
+| S25–S27 | Partial | Faculty/timetable, HR decisions, and assigned support queues. Academic master data, leave policy/payroll exports, and remaining support workflows are open. |
+| S28 | Working | Room and route allocation and shared fees, including capacity contention testing. |
+| S29–S31 | Partial | Scheduled institution notices and workflow approvals/audit. More audiences, delivery reporting, additional approval types, and audit coverage remain open. |
+| S32 | Missing | Staff-wide bulk operations and authorized institutional exports are not demonstrated. |
+| S33 | Awaiting scope/dependencies | Placement, alumni, guardian policy, mobile app, and real external providers require pilot scope or configuration. |
+| S34–S36 | Partial | Existing local regression, tenant boundary, backup restore, and shared demo evidence. Final release verification depends on the open workflows. |
