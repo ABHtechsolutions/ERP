@@ -8,7 +8,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
 from app.modules.auth import PASSWORDS
-from scripts.seed_students import seed
+from scripts.seed_demo import seed
 
 
 def add_staff(connection, institution, identifier, name, password, roles):
@@ -41,8 +41,14 @@ def main():
         raise SystemExit("Use the private Staff demo PostgreSQL socket and staff_portal_demo database.")
     engine = create_engine(url)
     student_password, staff_password, manager_password = (secrets.token_urlsafe(18) for _ in range(3))
-    student = seed(engine, "staff-demo-" + secrets.token_hex(3), student_password)[0]
+    campus = "staff-demo-" + secrets.token_hex(3)
+    seed(engine, student_password, ((campus, "Staff Demo College", ("Learner Demo", "Second Learner")),))
     with engine.begin() as connection:
+        student = connection.execute(text("""
+            SELECT s.institution_id,s.user_id,s.roll_number
+            FROM portal.students s JOIN portal.institutions i ON i.id=s.institution_id
+            WHERE i.slug=:campus AND s.roll_number='CSE001'
+        """), {"campus": campus}).one()
         user = add_staff(connection, student.institution_id, "staff-demo", "Morgan Demo", staff_password, (
             "professor", "assistant_professor", "mentor", "hod", "management", "admissions",
             "finance", "exam_cell", "academic_coordinator", "hr", "support", "hostel_transport", "user_admin",
@@ -54,9 +60,27 @@ def main():
             SELECT institution_id, user_id, id, :mentee FROM portal.staff_role_bindings
             WHERE institution_id = :campus AND user_id = :user AND role = 'mentor'
         """), {**params, "mentee": student.user_id})
+        connection.execute(text("""
+            INSERT INTO portal.staff_offering_scope(institution_id,user_id,binding_id,offering_id)
+            SELECT b.institution_id,b.user_id,b.id,o.id FROM portal.staff_role_bindings b
+            JOIN portal.course_offerings o USING(institution_id)
+            WHERE (b.institution_id,b.user_id)=(:campus,:user) AND b.role IN ('professor','assistant_professor')
+              AND o.published
+        """), params)
+        connection.execute(text("""
+            INSERT INTO portal.staff_department_scope(institution_id,user_id,binding_id,department_id)
+            SELECT b.institution_id,b.user_id,b.id,d.id FROM portal.staff_role_bindings b
+            JOIN portal.departments d USING(institution_id)
+            WHERE (b.institution_id,b.user_id)=(:campus,:user) AND b.role IN ('hod','exam_cell','academic_coordinator')
+        """), params)
+        connection.execute(text("""
+            INSERT INTO portal.admission_program_offerings(institution_id,program_id,offering_id)
+            SELECT p.institution_id,p.id,o.id FROM portal.programs p JOIN portal.course_offerings o USING(institution_id)
+            WHERE p.institution_id=:campus AND o.published
+        """), params)
     engine.dispose()
-    print(f"Institution: {student.institution}")
-    print(f"Student ID: {student.roll}")
+    print(f"Institution: {campus}")
+    print(f"Student ID: {student.roll_number}")
     print(f"Student password: {student_password}")
     print("Staff ID: staff-demo")
     print(f"Staff password: {staff_password}")

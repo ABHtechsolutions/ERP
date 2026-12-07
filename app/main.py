@@ -18,7 +18,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import make_engine, set_identity
-from app.modules import academic_records, account_setup, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, notifications, quizzes, staff, staff_workflows, student_documents, student_services, students, support
+from app.modules import academic_records, account_setup, admissions, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, notifications, quizzes, staff, staff_accounts, staff_workflows, student_documents, student_services, students, support
 
 bearer = HTTPBearer(auto_error=False)
 Bearer = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
@@ -90,6 +90,14 @@ def create_app(
         @app.get("/demo/staff", include_in_schema=False)
         def staff_demo():
             return HTMLResponse((demo_root / "staff.html").read_text(encoding="utf-8"), headers={
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+                "X-Content-Type-Options": "nosniff",
+            })
+
+        @app.get("/demo/applicant", include_in_schema=False)
+        def applicant_demo():
+            return HTMLResponse((demo_root / "applicant.html").read_text(encoding="utf-8"), headers={
                 "Cache-Control": "no-store",
                 "Content-Security-Policy": "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
                 "X-Content-Type-Options": "nosniff",
@@ -334,6 +342,156 @@ def create_app(
             active_staff(connection, credentials, ("support",))
             staff_workflows.require_support_ticket(connection, ticket_id, lock=True)
             return support.apply_action(connection, ticket_id, body)
+
+    @app.get("/api/v1/staff/admissions")
+    def admission_pipeline(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("admissions", "management", "finance"))
+            return admissions.listing(connection)
+
+    @app.get("/api/v1/staff/admissions/programs")
+    def admission_programs(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("admissions", "management", "academic_coordinator"))
+            return admissions.programs(connection)
+
+    @app.post("/api/v1/staff/admissions", status_code=204)
+    def create_admission(body: admissions.Lead, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("admissions", "management"))
+            admissions.create(connection, body)
+
+    @app.put("/api/v1/staff/admissions/{admission_id}/counselor", status_code=204)
+    def assign_admission(admission_id: UUID, body: admissions.CounselorAssignment, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            admissions.assign(connection, admission_id, body.counselor_id)
+
+    @app.put("/api/v1/staff/admissions/{admission_id}/stage", status_code=204)
+    def advance_admission(admission_id: UUID, body: admissions.Transition, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("admissions", "management"))
+            admissions.advance(connection, admission_id, body)
+
+    @app.get("/api/v1/staff/admissions/{admission_id}/documents")
+    def admission_documents(admission_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("admissions", "management"))
+            return admissions.documents(connection, admission_id)
+
+    @app.put("/api/v1/staff/admissions/{admission_id}/documents/{document_id}", status_code=204)
+    async def upload_admission_document(admission_id: UUID, document_id: UUID,
+                                        kind: Literal["identity", "prior_marksheet"],
+                                        request: Request, credentials: Bearer):
+        if credentials is None:
+            raise auth.unauthorized()
+        _, data = await assignments.read_input(request)
+        if data is None:
+            raise HTTPException(422, "Upload a PDF file.")
+        assignments.validate_attachment("admission-document.pdf", data)
+
+        def save():
+            with engine.begin() as connection:
+                active_staff(connection, credentials, ("admissions",))
+                admissions.add_document(connection, admission_id, document_id, kind, data)
+
+        await run_in_threadpool(save)
+
+    @app.get("/api/v1/staff/admissions/{admission_id}/documents/{document_id}")
+    def read_admission_document(admission_id: UUID, document_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("admissions", "management"))
+            return private_pdf(admissions.file(connection, admission_id, document_id),
+                               f"admission-document-{document_id}.pdf")
+
+    @app.put("/api/v1/staff/admissions/{admission_id}/documents/{document_id}/review", status_code=204)
+    def review_admission_document(admission_id: UUID, document_id: UUID,
+                                  body: admissions.DocumentReview, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("admissions",))
+            admissions.review_document(connection, admission_id, document_id, body.state)
+
+    @app.put("/api/v1/staff/admissions/{admission_id}/offer", response_model=admissions.TokenGrant)
+    def prepare_offer(admission_id: UUID, body: admissions.Offer, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("admissions",))
+            return admissions.offer(connection, admission_id, body)
+
+    @app.post("/api/v1/admissions/{admission_id}/accept", status_code=204)
+    def accept_offer(admission_id: UUID, body: admissions.ApplicantToken):
+        with engine.begin() as connection:
+            admissions.accept_offer(connection, admission_id, body.token)
+
+    @app.put("/api/v1/staff/admissions/{admission_id}/transfers/{payment_id}", status_code=204)
+    async def record_admission_transfer(admission_id: UUID, payment_id: UUID,
+                                        request: Request, credentials: Bearer):
+        if credentials is None:
+            raise auth.unauthorized()
+        _, data = await assignments.read_input(request)
+        if data is None:
+            raise HTTPException(422, "Upload a PDF file.")
+        assignments.validate_attachment("transfer-proof.pdf", data)
+
+        def save():
+            with engine.begin() as connection:
+                active_staff(connection, credentials, ("finance",))
+                admissions.add_transfer(connection, admission_id, payment_id, data)
+
+        await run_in_threadpool(save)
+
+    @app.put("/api/v1/staff/admissions/{admission_id}/enrollment", response_model=admissions.TokenGrant)
+    def enroll_admission(admission_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("admissions",))
+            return admissions.enroll(connection, admission_id)
+
+    @app.post("/api/v1/admissions/{admission_id}/claim", status_code=204)
+    def claim_admission(admission_id: UUID, body: admissions.Claim):
+        with engine.begin() as connection:
+            admissions.claim(connection, admission_id, body)
+
+    @app.put("/api/v1/staff/admission-programs/{program_id}/offerings/{offering_id}", status_code=204)
+    def configure_admission_offering(program_id: UUID, offering_id: UUID, body: admissions.Offering,
+                                     credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("academic_coordinator",))
+            admissions.set_offering(connection, program_id, offering_id, body.enabled)
+
+    @app.get("/api/v1/staff/accounts")
+    def staff_directory(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("user_admin",))
+            return staff_accounts.directory(connection)
+
+    @app.put("/api/v1/staff/invitations", response_model=staff_accounts.StaffInvitationGrant)
+    def staff_invite(body: staff_accounts.Invitation, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("user_admin",))
+            return staff_accounts.invite(connection, body)
+
+    @app.post("/api/v1/staff-invitations/{invitation_id}/claim", status_code=204)
+    def claim_staff_invite(invitation_id: UUID, body: admissions.Claim):
+        with engine.begin() as connection:
+            staff_accounts.claim(connection, invitation_id, body)
+
+    @app.put("/api/v1/staff/accounts/{user_id}/status", status_code=204)
+    def staff_account_status(user_id: UUID, body: staff_accounts.AccountStatus, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("user_admin",))
+            staff_accounts.set_status(connection, user_id, body.enabled)
+
+    @app.put("/api/v1/staff/accounts/{user_id}/roles", status_code=204)
+    def staff_account_role(user_id: UUID, body: staff_accounts.RoleStatus, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("user_admin",))
+            staff_accounts.set_role(connection, user_id, body)
 
     @app.get("/api/v1/auth/setup")
     def account_setup_status(credentials: Bearer, response: Response):

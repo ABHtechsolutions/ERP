@@ -1,0 +1,141 @@
+import base64
+import os
+import secrets
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+
+from app.main import create_app
+from scripts.seed_demo import seed
+from scripts.seed_staff_demo import add_staff
+
+
+def test_admissions_offer_payment_and_enrollment_share_student_records():
+    owner = create_engine(os.environ["PORTAL_TEST_OWNER_URL"])
+    assert owner.url.database == "student_portal_test"
+    password = secrets.token_urlsafe(24)
+    campus = "admissions-" + secrets.token_hex(4)
+    foreign = campus + "-outside"
+    seed(owner, password, ((campus, "Test Admissions College", ("Existing Student",)),
+                           (foreign, "Outside Test College", ("Outside Student",))))
+    with owner.begin() as connection:
+        campus_id, program = connection.execute(text("""
+            SELECT i.id,p.id FROM portal.institutions i JOIN portal.programs p ON p.institution_id=i.id
+            WHERE i.slug=:slug ORDER BY p.id LIMIT 1
+        """), {"slug": campus}).one()
+        foreign_id = connection.scalar(text("SELECT id FROM portal.institutions WHERE slug=:slug"), {"slug": foreign})
+        offering, department = connection.execute(text("""
+            SELECT o.id,c.department_id FROM portal.course_offerings o
+            JOIN portal.courses c ON (c.institution_id,c.id)=(o.institution_id,o.course_id)
+            WHERE o.institution_id=:campus AND o.published ORDER BY o.id LIMIT 1
+        """), {"campus": campus_id}).one()
+        add_staff(connection, campus_id, "counselor", "Counselor", password, ("admissions","management"))
+        add_staff(connection, campus_id, "other", "Other Counselor", password, ("admissions",))
+        add_staff(connection, campus_id, "manager", "Manager", password, ("management",))
+        add_staff(connection, campus_id, "finance", "Accountant", password, ("finance",))
+        coordinator = add_staff(connection, campus_id, "coordinator", "Coordinator", password, ("academic_coordinator",))
+        add_staff(connection, foreign_id, "manager", "Outside Manager", password, ("management",))
+        connection.execute(text("""
+            INSERT INTO portal.staff_department_scope(institution_id,user_id,binding_id,department_id)
+            SELECT institution_id,user_id,id,:department FROM portal.staff_role_bindings
+              WHERE (institution_id,user_id,role)=(:campus,:user,'academic_coordinator')
+        """), {"campus": campus_id, "user": coordinator, "department": department})
+
+    with TestClient(create_app(os.environ["PORTAL_TEST_RUNTIME_URL"], secrets.token_urlsafe(48),
+                               demo_enabled=True)) as client:
+        def select(user, role, institution=campus):
+            session = client.post("/api/v1/staff/auth/login", json={
+                "institution": institution, "identifier": user, "password": password,
+            }).raise_for_status().json()["access_token"]
+            headers = {"Authorization": f"Bearer {session}"}
+            roles = client.get("/api/v1/staff/workspace", headers=headers).raise_for_status().json()["roles"]
+            binding = next(row["id"] for row in roles if row["code"] == role)
+            access = client.put("/api/v1/staff/workspace/role", headers=headers,
+                                json={"binding_id": binding}).raise_for_status().json()["access_token"]
+            return {"Authorization": f"Bearer {access}"}
+
+        counselor = select("counselor","admissions")
+        other = select("other","admissions")
+        manager = select("manager","management")
+        self_manager = select("counselor","management")
+        outsider = select("manager","management",foreign)
+        finance = select("finance","finance")
+        coordinator_headers = select("coordinator","academic_coordinator")
+        base = "/api/v1/staff/admissions"
+        admission_id = str(uuid4())
+        path = f"{base}/{admission_id}"
+        public = f"/api/v1/admissions/{admission_id}"
+        body = {"id": admission_id, "program_id": str(program), "full_name": "Synthetic Applicant",
+                "email": "Applicant@example.test", "source": "Campus inquiry"}
+        assert client.post(base, headers=counselor, json=body).status_code == 204
+        assert client.post(base, headers=counselor, json=body).status_code == 204
+        assert client.post(base, headers=counselor, json={**body, "id": str(uuid4())}).status_code == 409
+        assert client.get(base, headers=other).json() == []
+        assert client.get(base, headers=outsider).json() == []
+        assert client.get(base, headers=finance).json() == []
+        assert client.put(path + "/stage", headers=outsider,
+                          json={"stage": "selected", "note": "Outside"}).status_code == 404
+
+        def move(stage, headers=counselor, expected=204):
+            result = client.put(path + "/stage", headers=headers, json={"stage": stage, "note": "Synthetic review"})
+            assert result.status_code == expected, result.text
+
+        move("applied", expected=409)
+        for stage in ("contacted","counseled","applied"):
+            move(stage)
+        move("documents_verified", expected=409)
+        files = {"attachment": {"filename": "proof.pdf",
+                                 "data": base64.b64encode(b"%PDF-1.4\n%%EOF\n").decode()}}
+        assert client.put(path+f"/documents/{uuid4()}?kind=identity", json={}, headers=counselor).status_code == 422
+        for kind in ("identity","prior_marksheet"):
+            document = path + f"/documents/{uuid4()}"
+            assert client.put(document, params={"kind": kind}, json=files, headers=counselor).status_code == 204
+            assert client.get(document, headers=other).status_code == 404
+            assert client.get(document, headers=counselor).content.startswith(b"%PDF")
+            assert client.put(document+"/review", json={"state":"verified"}, headers=counselor).status_code == 204
+        move("documents_verified")
+        move("interviewed")
+        move("selected", self_manager, 409)
+        move("selected", manager)
+        offer = client.put(path+"/offer", headers=counselor, json={"roll_number":"ADM-001","fee_paise":9500})
+        assert offer.status_code == 200
+        token = offer.json()["token"]
+        assert client.post(public+"/accept", json={"token":secrets.token_urlsafe(32)}).status_code == 404
+        assert client.post(public+"/accept", json={"token":token}).status_code == 204
+        assert client.post(public+"/accept", json={"token":token}).status_code == 404
+        [entry] = client.get(base, headers=finance).json()
+        assert entry["stage"] == "accepted" and entry["fees_due_paise"] == 9500 and entry["email"] is None
+        assert client.put(path+"/enrollment", headers=counselor).status_code == 409
+
+        payment = str(uuid4())
+        assert client.put(path+f"/transfers/{payment}", headers=counselor, json=files).status_code == 403
+        assert client.put(path+f"/transfers/{payment}", headers=finance, json=files).status_code == 204
+        assert client.put(path+f"/transfers/{payment}", headers=finance, json=files).status_code == 204
+        assert client.put(f"/api/v1/staff/fees/offline/{payment}/decision", headers=finance,
+                          json={"settled":True,"note":"Synthetic bank transfer"}).status_code == 204
+        assert client.put(path+"/enrollment", headers=counselor).status_code == 409
+        plan = f"/api/v1/staff/admission-programs/{program}/offerings/{offering}"
+        assert client.put(plan, headers=manager, json={"enabled":True}).status_code == 403
+        assert client.put(plan, headers=coordinator_headers, json={"enabled":True}).status_code == 204
+        first = client.put(path+"/enrollment", headers=counselor).raise_for_status().json()["token"]
+        activation = client.put(path+"/enrollment", headers=counselor).raise_for_status().json()["token"]
+        new_password = secrets.token_urlsafe(24)
+        credentials = {"institution":campus,"identifier":"adm-001","password":new_password}
+        assert client.post("/api/v1/auth/login", json=credentials).status_code == 401
+        assert client.post(public+"/claim", json={"token":first,"password":new_password}).status_code == 404
+        assert client.post(public+"/claim", json={"token":activation,"password":new_password}).status_code == 204
+        assert client.post(public+"/claim", json={"token":activation,"password":new_password}).status_code == 404
+        assert client.put(path+"/enrollment", headers=counselor).status_code == 409
+        signed_in = client.post("/api/v1/auth/login", json=credentials).raise_for_status().json()
+        student_headers = {"Authorization":f"Bearer {signed_in['access_token']}"}
+        profile = client.get("/api/v1/me/profile", headers=student_headers).raise_for_status().json()
+        assert profile["name"] == "Synthetic Applicant"
+        assert client.get(f"/api/v1/me/courses/{offering}", headers=student_headers).status_code == 200
+        [entry] = client.get(base, headers=manager).raise_for_status().json()
+        assert entry["stage"] == "enrolled" and entry["fees_due_paise"] == 0 and entry["claimed"]
+        assert entry["id"] == admission_id
+        audit = client.get("/api/v1/staff/audit", headers=manager).raise_for_status().json()
+        assert sum(row["module"]=="admissions" and row["action"]=="enroll" for row in audit) == 1
+
+    owner.dispose()

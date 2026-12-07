@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ABH Admissions</title>
+  <link rel="stylesheet" href="/demo/assets/staff.css">
+  <script src="/demo/assets/applicant.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>ABH Admissions</h1>
+    <a href="/demo">Student Portal</a>
+    <form id="applicant">
+      <label>Action
+        <select name="action" id="action">
+          <option value="accept">Accept offer</option>
+          <option value="claim">Activate Student account</option>
+          <option value="staff">Set Staff password from invitation</option>
+        </select>
+      </label>
+      <label>Application or invitation ID <input required name="id"></label>
+      <label>One-use code <input required name="token" type="password" autocomplete="off"></label>
+      <label id="password-row" hidden>New password
+        <input name="password" type="password" minlength="12" maxlength="256" autocomplete="new-password">
+      </label>
+      <button>Continue</button>
+    </form>
+    <p id="result" role="status"></p>
+  </main>
+</body>
+</html>

@@ -36,7 +36,11 @@ function render(data) {
   if (data.active_role) {
     nav.append(button("Approvals", approvalPanel), button("Notifications", inboxPanel));
     if (data.active_role.code === "management") nav.append(button("Audit log", auditPanel));
+    if (["admissions", "management", "finance"].includes(data.active_role.code)) {
+      nav.append(button("Admissions", () => admissionsPanel(data.active_role.code)));
+    }
     if (data.active_role.code === "mentor") nav.append(button("Mentees", menteesPanel));
+    if (data.active_role.code === "user_admin") nav.append(button("Staff accounts", staffAccountsPanel));
     if (data.active_role.code === "finance") nav.append(button("Payment review", financePanel));
     if (data.active_role.code === "support") nav.append(button("Support", supportPanel));
   }
@@ -319,6 +323,204 @@ async function financePanel() {
       await api(path + "/decision", "PUT", { settled: data.outcome === "settled", note: data.note });
       await financePanel();
     }));
+    panel.append(card);
+  }
+}
+
+const admissionsSteps = {
+  inquiry: "contacted", contacted: "counseled", counseled: "applied",
+  applied: "documents_verified", documents_verified: "interviewed",
+};
+
+function choices(label, name, options) {
+  const wrapper = element("label", label);
+  const input = element("select");
+  input.name = name;
+  for (const [value, caption] of options) input.add(new Option(caption, value));
+  wrapper.append(input);
+  return wrapper;
+}
+
+function labelFor(stage) {
+  return stage.charAt(0).toUpperCase() + stage.slice(1).replaceAll("_", " ");
+}
+
+async function pdfBody(file) {
+  if (!file || file.size === 0 || file.size > 5 * 1024 * 1024) throw new Error("Choose a PDF up to 5 MB.");
+  const encoded = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1]);
+    reader.onerror = () => reject(new Error("The PDF could not be read."));
+    reader.readAsDataURL(file);
+  });
+  return { attachment: { filename: "upload.pdf", data: encoded } };
+}
+
+async function downloadPdf(path) {
+  const token = access;
+  const result = await fetch("/api/v1/staff" + path, { headers: { Authorization: "Bearer " + token } });
+  if (!result.ok || token !== access) throw new Error("The PDF is unavailable.");
+  const url = URL.createObjectURL(await result.blob());
+  const link = element("a");
+  link.href = url;
+  link.download = "admission-document.pdf";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function admissionsPanel(role) {
+  const items = await api("/admissions");
+  panel.replaceChildren(element("h3", "Admissions"));
+  if (role === "admissions") {
+    const programs = await api("/admissions/programs");
+    if (programs.length) {
+      panel.append(form("Create lead", [
+        field("Applicant name", "full_name"), field("Email", "email", "email"), field("Inquiry source", "source"),
+        choices("Program", "program_id", programs.map(p => [p.id, p.name])),
+      ], async (data) => {
+        await api("/admissions", "POST", { ...data, id: crypto.randomUUID() });
+        await admissionsPanel(role);
+      }));
+    }
+  }
+  if (!items.length) panel.append(element("p", "No applicants in this workspace."));
+  for (const entry of items) {
+    const card = element("article");
+    card.append(element("h4", entry.full_name), element("p", labelFor(entry.stage)),
+      button("Open application", () => admissionDetails(role, entry.id)));
+    panel.append(card);
+  }
+}
+
+function showApplicantCode(target, type, grant) {
+  const link = element("a", "Open Applicant Portal");
+  link.href = "/demo/applicant";
+  target.append(element("p", type + ": share the application ID and one-use code with the applicant."),
+    element("p", "Application ID: " + grant.admission_id),
+    element("code", grant.token), element("p"), link);
+}
+
+async function admissionDetails(role, id) {
+  const entry = (await api("/admissions")).find(item => item.id === id);
+  if (!entry) throw new Error("Application unavailable.");
+  const path = "/admissions/" + entry.id;
+  panel.replaceChildren(element("h3", entry.full_name), element("p", labelFor(entry.stage)),
+    element("p", entry.email ?? ""), button("Back to admissions", () => admissionsPanel(role)));
+  if (role === "admissions" && admissionsSteps[entry.stage]) {
+    const destination = admissionsSteps[entry.stage];
+    panel.append(form("Move to " + labelFor(destination), [field("Note", "note")], async (data) => {
+      await api(path + "/stage", "PUT", { ...data, stage: destination });
+      await admissionDetails(role, id);
+    }));
+  }
+  if (role === "management" && ["interviewed", "waitlisted"].includes(entry.stage)) {
+    panel.append(form("Record decision", [
+      choices("Decision", "stage", [["selected", "Select"], ["waitlisted", "Waitlist"], ["rejected", "Reject"]]),
+      field("Reason", "note"),
+    ], async (data) => {
+      await api(path + "/stage", "PUT", data);
+      await admissionDetails(role, id);
+    }));
+  }
+  if (role === "management" && !["enrolled", "rejected"].includes(entry.stage)) {
+    panel.append(form("Reassign counselor", [field("Counselor account ID", "counselor_id")], async (data) => {
+      await api(path + "/counselor", "PUT", data);
+      await admissionDetails(role, id);
+    }));
+  }
+  if (["management", "admissions"].includes(role)) {
+    for (const document of await api(path + "/documents")) {
+      const row = element("article");
+      const filePath = path + "/documents/" + document.id;
+      row.append(element("p", labelFor(document.kind) + " · " + labelFor(document.state)),
+        button("Download", () => downloadPdf(filePath)));
+      if (role === "admissions" && document.state === "pending") {
+        for (const state of ["verified", "rejected"]) {
+          row.append(button(state === "verified" ? "Verify" : "Reject", async () => {
+            await api(filePath + "/review", "PUT", { state });
+            await admissionDetails(role, id);
+          }));
+        }
+      }
+      panel.append(row);
+    }
+  }
+  if (role === "admissions" && entry.stage === "applied") {
+    panel.append(form("Upload document", [
+      choices("Document type", "kind", [["identity", "Identity"], ["prior_marksheet", "Prior marksheet"]]),
+      field("PDF file", "pdf", "file"),
+    ], async (data) => {
+      await api(path + "/documents/" + crypto.randomUUID() + "?kind=" + data.kind, "PUT", await pdfBody(data.pdf));
+      await admissionDetails(role, id);
+    }));
+  }
+  if (role === "admissions" && ["selected", "offered"].includes(entry.stage)) {
+    panel.append(form("Generate offer code", [field("Roll number", "roll_number"), field("Admission fee in rupees", "fee", "number")],
+      async (data) => {
+        const fee_paise = Math.round(Number(data.fee) * 100);
+        if (fee_paise < 1) throw new Error("Enter a positive admission fee.");
+        const grant = await api(path + "/offer", "PUT", { roll_number: data.roll_number, fee_paise });
+        await admissionDetails(role, id);
+        showApplicantCode(panel, "Offer", grant);
+      }));
+  }
+  if (role === "finance" && entry.stage === "accepted" && entry.fees_due_paise > 0) {
+    panel.append(form("Record transfer proof", [field("PDF proof", "pdf", "file")], async (data) => {
+      await api(path + "/transfers/" + crypto.randomUUID(), "PUT", await pdfBody(data.pdf));
+      await financePanel();
+    }));
+  }
+  if (role === "admissions" && ["accepted", "enrolled"].includes(entry.stage) && !entry.claimed) {
+    panel.append(button("Generate Student activation code", async () => {
+      const grant = await api(path + "/enrollment", "PUT");
+      await admissionDetails(role, id);
+      showApplicantCode(panel, "Student activation", grant);
+    }));
+  }
+}
+
+const operationalRoles = [
+  "professor", "assistant_professor", "mentor", "hod", "admissions", "finance",
+  "exam_cell", "academic_coordinator", "hr", "support", "hostel_transport",
+];
+
+function operationalRoleChoices() {
+  return choices("Role", "role", operationalRoles.map(role => [role, labelFor(role)]));
+}
+
+async function staffAccountsPanel() {
+  const accounts = await api("/accounts");
+  panel.replaceChildren(element("h3", "Staff accounts"));
+  const inviteId = crypto.randomUUID();
+  panel.append(form("Generate invitation", [
+    field("Full name", "full_name"), field("Email", "email", "email"),
+    field("Staff ID", "staff_identifier"), operationalRoleChoices(),
+  ], async (data) => {
+    const invitation = await api("/invitations", "PUT", { ...data, id: inviteId });
+    await staffAccountsPanel();
+    const link = element("a", "Open account setup");
+    link.href = "/demo/applicant";
+    panel.prepend(element("p", "One-use invitation code: " + invitation.token),
+      element("p", "Invitation ID: " + invitation.invitation_id), link);
+  }));
+  for (const entry of accounts) {
+    const card = element("article");
+    const state = entry.active ? "Active" : entry.accepted_at ? "Awaiting activation" : "Inactive";
+    card.append(element("h4", entry.full_name), element("p", state),
+      element("p", entry.roles.map(labelFor).join(", ")));
+    if (!entry.roles.some(role => ["management", "user_admin"].includes(role))) {
+      const path = "/accounts/" + entry.user_id;
+      if (entry.active || entry.accepted_at) card.append(button(entry.active ? "Deactivate" : "Activate", async () => {
+        await api(path + "/status", "PUT", { enabled: !entry.active });
+        await staffAccountsPanel();
+      }));
+      card.append(form("Save role change", [
+        operationalRoleChoices(), choices("Change", "action", [["grant", "Grant"], ["revoke", "Revoke"]]),
+      ], async (data) => {
+        await api(path + "/roles", "PUT", { role: data.role, enabled: data.action === "grant" });
+        await staffAccountsPanel();
+      }));
+    }
     panel.append(card);
   }
 }
