@@ -19,6 +19,9 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
       <ActionForm form="login" pill beforeSubmit={
         <Link href="/forgot-password" className="inline-flex min-h-11 items-center self-end rounded-md px-2 text-sm font-semibold">Forgot password?</Link>
       } />
+      {process.env.PORTAL_BACKEND_URL && (
+        <Link href="/shared-student" className="text-sm font-semibold">Sign in to shared Student assignments</Link>
+      )}
       {!isSupabase() && (
         <div className="w-full">
           <p className="flex items-center gap-3 text-sm text-muted before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">Sample data</p>

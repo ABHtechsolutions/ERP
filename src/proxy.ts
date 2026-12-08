@@ -6,6 +6,7 @@ import { NextResponse, type NextRequest } from "next/server";
 const PUBLIC = ["/login", "/forgot-password", "/reset-password", "/auth/callback", "/api/payments/webhook"];
 
 export async function proxy(request: NextRequest) {
+  if (request.nextUrl.pathname === "/shared-student") return NextResponse.next();
   const isPublic = PUBLIC.includes(request.nextUrl.pathname);
   let response = NextResponse.next({ request });
   let signedIn: boolean;
