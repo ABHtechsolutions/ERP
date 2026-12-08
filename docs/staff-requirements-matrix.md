@@ -49,13 +49,13 @@ These assessments are for the local Staff release. “Working” describes the v
 |---|---|---|
 | S01 | Partial | Staff email/ID sign-in, verified-address password recovery, TOTP, authenticator replacement with one-use recovery codes, and session invalidation. Federated SSO remains open. |
 | S02 | Working | Active-role workspace, stale-token checks, and role revocation covered by the Staff integration tests. |
-| S03–S06 | Partial | Role scopes, invitations, and management decisions are implemented for current workflows. Management operational queues are pageable. Eight institution-scoped reports cover students, teaching and attendance, staffing, admissions, fees, results, mentor risk and monthly activity. Reports support CSV export and applicable secondary grouping. Broader staff permissions, task assignment, and audit search remain open. |
+| S03–S06 | Partial | Role scopes, invitations, and management decisions are implemented for current workflows. Management operational queues are pageable. Eight institution-scoped reports cover students, teaching and attendance, staffing, admissions, fees, results, mentor risk and monthly activity. Reports support CSV export and applicable secondary grouping. Migration 0063 adds active faculty allocations with offering drill-down, course performance, and searchable Management audit with filtered CSV. Broader staff permissions and task assignment remain open. |
 | S07–S08 | Partial | Mentors can view academic profiles for assigned mentees, see attendance and overdue-work risk, and schedule private follow-ups. Management can configure the overdue-work threshold. Published result history, an auto-refreshing dashboard risk count and manual guardian follow-up records are available. The scheduled worker creates background Staff inbox alerts and processes authorized guardian email. Live SMTP and the recurring job require deployment configuration. |
 | S09 | Working | Assigned faculty see published courses, enrollment counts, upcoming classes, pending attendance, assignment reviews, and marks entry. |
 | S10 | Working | Staff submit syllabus, unit, lesson, media, and material edits. Independent authorized approval publishes the change through Student enrollment visibility. |
 | S11 | Working | Class presets and per-student overrides save as atomic drafts. Complete rosters publish through the existing Student Portal workflow. Mentor risk notices and scoped published corrections are covered independently. |
 | S12–S13 | Working | Assignment and quiz authoring, publication, student submission, and review have integration coverage. |
-| S14 | Partial | Staff can review, reply, resolve, and reopen private course discussions within scope. Class analytics and performance alerts remain open. |
+| S14 | Partial | Staff can review, reply, resolve, and reopen private course discussions within scope. Migration 0063 adds published course aggregates for attendance, due work and best scored quiz attempts. Individual performance drill-down and alerts remain open. |
 | S15–S17 | Partial | Scoped faculty marks entry, independent review, Exam Cell finalization, and Management publication. Other HOD restrictions and institutional grading policy remain open. |
 | S18 | Working | Department-scoped exams, eligibility, ticket issuance, revocation, and protected download. |
 | S19–S21 | Partial | Assigned admissions pipeline, public inquiry routing, interview scheduling and rescheduling, protected and audited offer PDF, and expiring applicant status access. External applicant updates and additional funnel operations remain open. |
@@ -84,7 +84,18 @@ Local staging on port 8012 returned 112 successful role-scoped GET responses acr
 
 Staff PDF release gaps include:
 
-- Pages 28–29 and 39–40. Federated sign-in, more granular Management breakdowns by batch, faculty and student, task assignment, institutional PDF/Excel reports, audit search, and approved IP/device attribution and retention.
-- Pages 30–32. Mentee fee indicators, failed-quiz and low-mark alerts, batch mentor reports, and course performance analytics. The Staff Assessment authoring tool now exposes assignment and quiz draft editing, publishing, previews, and assignment policies through the existing faculty-scoped API. The legacy authoring UI also remains available.
+- Pages 28–29 and 39–40. Federated sign-in, Management student and batch drill-downs, faculty workload and feedback, task assignment, institutional PDF/Excel reports, and approved IP/device attribution and retention.
+- Pages 30–32. Mentee fee indicators, failed-quiz and low-mark alerts, dedicated batch filtering, and student-level course performance remain open. Semester-filtered assigned-mentee progress and offering-level course performance are available in Staff screens and CSV. The Staff Assessment authoring tool now exposes assignment and quiz draft editing, publishing, previews, and assignment policies through the existing faculty-scoped API. The legacy authoring UI also remains available.
 - Pages 33–36. Batch/section administration, a configurable action-permission editor, and expanded Staff directory filters and profile fields. Existing fixed role and assignment scopes apply.
 - Pages 37–39. Live interview-calendar sync, online payment gateway verification, production email and optional SMS/WhatsApp, and department/batch announcement targeting. Portal delivery, read counts, existing notices, and PDF attachments are available.
+
+### Reporting verification (0063)
+
+| Requirements | Screen, endpoint and scope | Acceptance evidence |
+|---|---|---|
+| S03–S06 | Management **Faculty allocations** and offering drill-down, `/api/v1/staff/reports/faculty-allocations` and `/export`, active faculty in the same institution. | `test_staff_teaching.py` checks assigned faculty, export and denial to non-Management. |
+| S07–S08, S32 | Mentor **Mentee progress**, `/api/v1/staff/reports/mentee-progress` and `/export`, current Mentor binding and assigned learners only, with a semester filter. | `test_staff_workspace.py` checks the assigned roster, semester filtering and CSV content. |
+| S14 | **Course performance**, `/api/v1/staff/reports/course-performance` and `/export`, institution for Management and current offering or department allocations for teaching roles. | `test_staff_teaching.py` checks teaching and Management scopes, Student denial and the distinction between draft and published attendance. |
+| S05, S29–S32 | Management **Audit log**, `/api/v1/staff/audit` and `/audit-summary.csv`, with scoped filtering and pagination. | `test_staff_teaching.py` checks matching report-export events, filtered CSV and denial to faculty. |
+
+Migration `0063_staff_reporting` applied successfully on a fresh disposable PostgreSQL database. The full Staff and Student synthetic integration suite passed all 34 tests.

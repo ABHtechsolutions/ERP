@@ -22,6 +22,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import make_engine, set_identity
 from app.core.pdf import text_pdf
+from app.modules import staff_reporting
 from app.modules import academic_records, account_setup, admissions, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, management_analytics, notifications, quizzes, staff, staff_accounts, staff_exams, staff_finance, staff_marks, staff_mfa, staff_operations, staff_teaching, staff_workflows, student_documents, student_services, students, support
 
 bearer = HTTPBearer(auto_error=False)
@@ -392,11 +393,13 @@ def create_app(
         return private_pdf(document, "notice-attachment.pdf")
 
     @app.get("/api/v1/staff/audit")
-    def staff_audit(credentials: Bearer, response: Response):
+    def staff_audit(credentials: Bearer, response: Response,
+                    q: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
+                    offset: Annotated[int, Query(ge=0)] = 0):
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
             active_staff(connection, credentials, ("management",))
-            return staff_workflows.audit(connection)
+            return staff_workflows.audit(connection, q, offset)
 
     @app.get("/api/v1/staff/audit/sign-in-failures")
     def staff_sign_in_failure_report(credentials: Bearer, response: Response):
@@ -413,10 +416,12 @@ def create_app(
             return staff_operations.rows(connection, "SELECT * FROM portal.legacy_download_report()")
 
     @app.get("/api/v1/staff/audit-summary.csv")
-    def export_staff_audit_summary(credentials: Bearer):
+    def export_staff_audit_summary(credentials: Bearer,
+                                   q: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
+                                   offset: Annotated[int, Query(ge=0)] = 0):
         with engine.begin() as connection:
             active_staff(connection, credentials, ("management",))
-            events = staff_workflows.audit(connection)
+            events = staff_workflows.audit(connection, q, offset)
             connection.execute(text("SELECT portal.audit_staff_report_access('audit_summary',NULL)"))
         output = StringIO(newline="")
         writer = csv.writer(output)
@@ -1977,6 +1982,24 @@ def create_app(
             active_staff(connection, credentials, discussion_roles)
             staff_operations.run(connection, "SELECT portal.moderate_discussion(:ticket,:id,:action,:message)",
                                  {"ticket": ticket_id, **body.model_dump()})
+
+    @app.get("/api/v1/staff/reports/{report}")
+    def staff_report(report: staff_reporting.Report, credentials: Bearer, response: Response,
+                     offering: UUID | None = None,
+                     semester: Annotated[int | None, Query(ge=1)] = None,
+                     offset: Annotated[int, Query(ge=0)] = 0):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, staff_reporting.REPORTS[report].roles)
+            return staff_reporting.page(connection, report, offering, semester, offset)
+
+    @app.get("/api/v1/staff/reports/{report}/export")
+    def export_staff_report(report: staff_reporting.Report, credentials: Bearer,
+                            offering: UUID | None = None,
+                            semester: Annotated[int | None, Query(ge=1)] = None):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, staff_reporting.REPORTS[report].roles)
+            return staff_reporting.export(connection, report, offering, semester)
 
     @app.get("/api/v1/staff/management/analytics")
     def management_overview(credentials: Bearer, response: Response):

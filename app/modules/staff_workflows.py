@@ -136,8 +136,10 @@ def mark_read(connection: Connection, notification_id: UUID) -> None:
         raise HTTPException(404, "Notification not found")
 
 
-def audit(connection: Connection) -> list[dict]:
-    return [dict(row) for row in connection.execute(text("SELECT * FROM portal.staff_audit_log()")).mappings()]
+def audit(connection: Connection, query: str | None, offset: int) -> list[dict]:
+    rows = connection.execute(text("SELECT * FROM portal.search_staff_audit(:query,:offset)"),
+                              {"query": query, "offset": offset}).mappings()
+    return [dict(row) for row in rows]
 
 
 class MentorCase(BaseModel):

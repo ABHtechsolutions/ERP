@@ -75,6 +75,21 @@ def test_curriculum_attendance_and_course_discussions():
         outside=login("other","professor")
         student=login("CSE001")
         manager=login("manager","management")
+        reports_path = "/api/v1/staff/reports"
+        course_report = reports_path + "/course-performance"
+        selection = {"offering": str(offering)}
+        [course] = client.get(course_report, headers=teacher, params=selection).raise_for_status().json()["items"]
+        assert course["attendance_percent"] == 50
+        assert course["enrolled"] == 2
+        assert client.get(course_report, headers=outside, params=selection).json()["items"] == []
+        assert client.get(course_report, headers=head, params=selection).json()["items"] == [course]
+        assert client.get(course_report, headers=student, params=selection).status_code == 401
+        assert client.get(course_report, headers=manager, params={"offering": str(uuid4())}).json()["items"] == []
+        faculty_report = reports_path + "/faculty-allocations"
+        [allocation] = client.get(faculty_report, headers=manager, params=selection).raise_for_status().json()["items"]
+        assert allocation["faculty"] == "Teacher" and allocation["offering_id"] == str(offering)
+        assert client.get(faculty_report, headers=teacher).status_code == 403
+        assert "Teacher" in client.get(faculty_report + "/export", headers=manager, params=selection).raise_for_status().text
         notices = "/api/v1/staff/targeted-notices"
         valid = {"id":"00000000-0000-4000-8000-000000000001","audience_code":"course","scope_id":str(offering),
                  "subject":"Synthetic batch notice","message":"Class update"}
@@ -152,7 +167,15 @@ def test_curriculum_attendance_and_course_discussions():
         assert client.put(bulk, headers=teacher, json={"marks": marks}).status_code == 204
         history = "/api/v1/me/attendance/history"
         assert client.get(history, headers=student, params={"session_id": session_id}).json() == []
+        assert client.get(course_report, headers=teacher, params=selection).json()["items"] == [course]
         assert client.put(publish, headers=teacher).status_code == 204
+        assert client.get(course_report, headers=teacher, params=selection).json()["items"][0]["attendance_percent"] > 50
+        audit_query = {"q": "reporting export"}
+        events = client.get("/api/v1/staff/audit", headers=manager, params=audit_query).raise_for_status().json()
+        assert [event["after_state"] for event in events] == ["faculty-allocations"]
+        assert client.get("/api/v1/staff/audit", headers=teacher, params=audit_query).status_code == 403
+        summary = client.get("/api/v1/staff/audit-summary.csv", headers=manager, params=audit_query).raise_for_status()
+        assert len(list(csv.reader(StringIO(summary.text)))) == 2
         assert client.put(bulk, headers=teacher, json={"marks": marks}).status_code == 409
         assert client.get(history, headers=student, params={"session_id": session_id}).json()[0]["status"] == "present"
         course=f"/api/v1/me/courses/{offering}"

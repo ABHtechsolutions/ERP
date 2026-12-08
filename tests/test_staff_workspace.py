@@ -71,6 +71,13 @@ def test_staff_session_has_one_active_tenant_role(tmp_path):
         assert client.get(dashboard, headers=bearer(mentor)).json()["metrics"] == {"Assigned mentees": 1}
         mentees_path = "/api/v1/staff/mentees"
         [mentee] = client.get(mentees_path, headers=bearer(mentor)).json()
+        mentee_report = "/api/v1/staff/reports/mentee-progress"
+        [progress] = client.get(mentee_report, headers=bearer(mentor)).raise_for_status().json()["items"]
+        assert progress["roll_number"] == north_peer.roll
+        assert client.get(mentee_report, headers=bearer(mentor),
+                          params={"semester": progress["semester"] + 99}).json()["items"] == []
+        assert progress["roll_number"] in client.get(mentee_report + "/export", headers=bearer(mentor),
+            params={"semester": progress["semester"]}).raise_for_status().text
         profile_path = f"{mentees_path}/{north_peer.student_id}/academic-profile"
         profile = client.get(profile_path, headers=bearer(mentor)).raise_for_status().json()
         assert profile["id"] == str(north_peer.student_id) and profile["program"]

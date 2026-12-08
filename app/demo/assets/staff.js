@@ -143,16 +143,21 @@ function render(data) {
     }
     if (role === "management") {
       addTool("Management analytics", "Campus metrics, breakdowns, and CSV reports", managementAnalyticsPanel);
+      addTool("Faculty allocations", "Review teaching assignments by offering", () => staffReport("faculty-allocations"));
       addTool("Operations queues", "See open work across campus teams", managementWork);
       addTool("Guardian authorizations", "Register or revoke approved contact", guardianAuthorizations);
       addTool("Mentor risk policy", "Set the overdue assignment threshold", mentorRiskPolicy);
       addTool("Audit log", "Review recorded staff activity", auditPanel);
+    }
+    if (["management", "professor", "assistant_professor", "hod", "academic_coordinator"].includes(role)) {
+      addTool("Course performance", "Published attendance, assignment submissions, and quiz scores", () => staffReport("course-performance"));
     }
     if (role === "academic_coordinator") addTool("Timetable and faculty", "Allocate faculty and schedule classes", coordinatorPanel);
     if (["admissions", "management", "finance"].includes(role)) {
       addTool("Admissions", "Applications, offers, and enrollment", () => admissionsPanel(role));
     }
     if (role === "mentor") {
+      addTool("Mentee progress", "Review assigned mentees by semester and export CSV", () => staffReport("mentee-progress"));
       addTool("Mentees", "View assigned students and follow-ups", menteesPanel);
       const riskCard = addTool("Risk alerts", "Review attendance and overdue work", mentorRiskPanel);
       const riskLabel = riskCard.querySelector("strong");
@@ -423,10 +428,27 @@ async function inboxPanel() {
   }
 }
 
-async function auditPanel() {
-  const events = await api("/audit");
-  panel.replaceChildren(element("h3", "Audit log"),
-    button("Export recent activity CSV", () => downloadStaffFile("/audit-summary.csv", "recent-audit-activity.csv")));
+async function auditPanel(query = "", offset = 0) {
+  const params = new URLSearchParams({offset});
+  if (query) params.set("q", query);
+  const events = await api("/audit?" + params);
+  const form = element("form");
+  const label = element("label", "Search role, module, action, or ID");
+  const search = element("input");
+  search.type = "search";
+  search.maxLength = 100;
+  search.value = query;
+  label.append(search);
+  const searchButton = element("button", "Search");
+  searchButton.type = "submit";
+  form.append(label, searchButton);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    try { await auditPanel(search.value.trim()); }
+    catch (error) { message.textContent = error.message; }
+  });
+  panel.replaceChildren(element("h3", "Audit log"), form,
+    button("Export this page CSV", () => downloadStaffFile("/audit-summary.csv?" + params, "audit-activity.csv")));
   panel.append(button("Staff sign-in failures", async () => {
     const days = await api("/audit/sign-in-failures");
     panel.replaceChildren(element("h3", "Staff sign-in failures"),
@@ -446,9 +468,11 @@ async function auditPanel() {
   const list = element("ul");
   for (const entry of events) {
     list.append(element("li", [new Date(entry.occurred_at).toLocaleString(), entry.role,
-      entry.module, entry.action, entry.after_state, entry.record_id].filter(Boolean).join(" · ")));
+      entry.module, entry.action, entry.actor_id, entry.after_state, entry.record_id].filter(Boolean).join(" · ")));
   }
   panel.append(list);
+  if (offset > 0) panel.append(button("Previous page", () => auditPanel(query, offset - 100)));
+  if (events.length === 100) panel.append(button("Next page", () => auditPanel(query, offset + 100)));
 }
 
 async function mentorRiskPanel() {
@@ -1796,6 +1820,66 @@ function monthlyActivityChart(items) {
   draw();
   section.append(options, chart);
   return section;
+}
+
+async function staffReport(report, filters = {}, offset = 0) {
+  const path = "/reports/" + report;
+  const view = await api(path + "?" + new URLSearchParams({...filters, offset}));
+  panel.replaceChildren(element("h3", view.title),
+    button("Export CSV", () => downloadStaffFile(path + "/export?" + new URLSearchParams(filters), report + ".csv")));
+  if (report === "mentee-progress") {
+    const form = element("form");
+    const label = element("label", "Semester");
+    const semester = element("input");
+    semester.type = "number";
+    semester.min = "1";
+    semester.value = filters.semester ?? "";
+    label.append(semester);
+    const submit = element("button", "Apply filter");
+    submit.type = "submit";
+    form.append(label, submit);
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      try { await staffReport(report, semester.value ? {semester: semester.value} : {}); }
+      catch (error) { message.textContent = error.message; }
+    });
+    panel.append(form);
+  }
+  if (filters.offering) panel.append(button("All offerings", () => staffReport(report)));
+  if (!view.items.length) {
+    panel.append(element("p", "No records in this report."));
+    return;
+  }
+  const wrapper = element("div");
+  wrapper.className = "analytics-table";
+  const table = element("table");
+  const header = table.createTHead().insertRow();
+  for (const {label} of view.fields) {
+    const heading = element("th", label);
+    heading.scope = "col";
+    header.append(heading);
+  }
+  if (report === "faculty-allocations") {
+    const heading = element("th", "Performance");
+    heading.scope = "col";
+    header.append(heading);
+  }
+  const body = table.createTBody();
+  for (const item of view.items) {
+    const row = body.insertRow();
+    for (const {key} of view.fields) {
+      const value = item[key];
+      row.insertCell().textContent = typeof value === "boolean" ? (value ? "Yes" : "No") : value ?? "—";
+    }
+    if (report === "faculty-allocations") row.insertCell().append(button("View offering",
+      () => staffReport("course-performance", {offering: item.offering_id})));
+  }
+  wrapper.append(table);
+  panel.append(wrapper, element("p", (offset + 1) + "–" + (offset + view.items.length) + " of " + view.total));
+  if (offset > 0) panel.append(button("Previous page", () => staffReport(report, filters, offset - view.page_size)));
+  if (offset + view.items.length < view.total) {
+    panel.append(button("Next page", () => staffReport(report, filters, offset + view.page_size)));
+  }
 }
 
 async function managementReport(topic, group = null, selectedLabel = null, offset = 0) {
