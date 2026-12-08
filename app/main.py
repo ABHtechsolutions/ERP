@@ -305,7 +305,10 @@ def create_app(
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
             active_staff(connection, credentials, ("management", "mentor", "professor", "assistant_professor"))
-            return staff_operations.rows(connection, "SELECT * FROM portal.targeted_notice_report()")
+            return staff_operations.rows(connection, """
+                SELECT a.*,portal.staff_notice_pdf(a.id,false) IS NOT NULL AS has_attachment
+                FROM portal.targeted_notice_report() a
+            """)
 
     @app.get("/api/v1/staff/targeted-notices/export")
     def export_targeted_notice_report(credentials: Bearer):
@@ -322,23 +325,33 @@ def create_app(
         return Response(output.getvalue(), media_type="text/csv", headers={"Cache-Control": "no-store",
                         "Content-Disposition": 'attachment; filename="notice-delivery.csv"'})
 
-    def send_targeted_notice(connection: Connection, body: staff_workflows.TargetedNotice):
+    def send_targeted_notice(connection: Connection, body: staff_workflows.TargetedNotice, document: bytes | None):
         staff_operations.run(connection, """
-            SELECT portal.send_targeted_notice(:id,:audience_code,:scope_id,:subject,:message,:schedule)
-        """, body.model_dump())
+            SELECT portal.publish_notice_with_pdf(:id,:audience_code,:scope_id,:subject,:message,:schedule,:document,false)
+        """, {**body.model_dump(exclude={"attachment"}), "document": document})
 
     @app.post("/api/v1/staff/targeted-notices", status_code=204)
     def publish_targeted_notice(body: staff_workflows.TargetedNotice, credentials: Bearer):
         with engine.begin() as connection:
             active_staff(connection, credentials, ("management", "mentor", "professor", "assistant_professor"))
-            send_targeted_notice(connection, body)
+            send_targeted_notice(connection, body, staff_workflows.notice_pdf(body.attachment))
 
     @app.post("/api/v1/staff/targeted-notices/bulk", status_code=204)
     def publish_targeted_notices(body: staff_workflows.TargetedNoticeBatch, credentials: Bearer):
         with engine.begin() as connection:
             active_staff(connection, credentials, ("management", "professor", "assistant_professor"))
+            document = staff_workflows.notice_pdf(body.attachment)
             for notice in sorted(body.notices, key=lambda item: item.id):
-                send_targeted_notice(connection, notice)
+                send_targeted_notice(connection, notice, document)
+
+    @app.get("/api/v1/staff/notices/{notice_id}/attachment")
+    def staff_notice_attachment(notice_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials)
+            document = connection.scalar(text("SELECT portal.staff_notice_pdf(:id,true)"), {"id": notice_id})
+            if document is None:
+                raise HTTPException(404, "Notice attachment unavailable")
+        return private_pdf(document, "notice-attachment.pdf")
 
     @app.get("/api/v1/staff/audit")
     def staff_audit(credentials: Bearer, response: Response):
@@ -346,6 +359,13 @@ def create_app(
         with engine.begin() as connection:
             active_staff(connection, credentials, ("management",))
             return staff_workflows.audit(connection)
+
+    @app.get("/api/v1/staff/audit/sign-in-failures")
+    def staff_sign_in_failure_report(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.staff_sign_in_failure_report()")
 
     @app.get("/api/v1/staff/audit-summary.csv")
     def export_staff_audit_summary(credentials: Bearer):
@@ -538,8 +558,10 @@ def create_app(
             active_staff(connection, credentials, ("admissions", "management"))
             event = connection.execute(text("SELECT * FROM portal.admission_interview(:id)"),
                                        {"id": admission_id}).mappings().one_or_none()
-        if event is None:
-            raise HTTPException(404, "Interview unavailable")
+            if event is None:
+                raise HTTPException(404, "Interview unavailable")
+            connection.execute(text("SELECT portal.audit_admissions_download(:id,NULL,'interview_calendar')"),
+                               {"id": admission_id})
         stamp = "%Y%m%dT%H%M%SZ"
         lines = [
             "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//ABH//Admissions//EN", "BEGIN:VEVENT",
@@ -641,8 +663,10 @@ def create_app(
     def read_admission_document(admission_id: UUID, document_id: UUID, credentials: Bearer):
         with engine.begin() as connection:
             active_staff(connection, credentials, ("admissions", "management"))
-            return private_pdf(admissions.file(connection, admission_id, document_id),
-                               f"admission-document-{document_id}.pdf")
+            document = admissions.file(connection, admission_id, document_id)
+            connection.execute(text("SELECT portal.audit_admissions_download(:id,:document,'application_document')"),
+                               {"id": admission_id, "document": document_id})
+            return private_pdf(document, f"admission-document-{document_id}.pdf")
 
     @app.put("/api/v1/staff/admissions/{admission_id}/documents/{document_id}/review", status_code=204)
     def review_admission_document(admission_id: UUID, document_id: UUID,
@@ -1408,6 +1432,15 @@ def create_app(
         with engine.begin() as connection:
             authenticated(connection, credentials)
             return student_services.announcements(connection, announcement_id=announcement_id)
+
+    @app.get("/api/v1/me/announcements/{notice_id}/attachment")
+    def student_notice_attachment(notice_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            document = connection.scalar(text("SELECT portal.student_notice_pdf(:id)"), {"id": notice_id})
+            if document is None:
+                raise HTTPException(404, "Notice attachment unavailable")
+        return private_pdf(document, "notice-attachment.pdf")
 
     @app.get("/api/v1/staff/announcements")
     def staff_announcement_queue(credentials: Bearer, response: Response):

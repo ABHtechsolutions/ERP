@@ -192,7 +192,9 @@ class AnnouncementInput(BaseModel):
 
 def announcements(connection: Connection, limit: int = 50, announcement_id: UUID | None = None) -> list[dict]:
     return [dict(row) for row in connection.execute(text("""
-        SELECT id,title,body,published_at FROM portal.student_announcements
+        SELECT id,title,body,published_at, EXISTS(SELECT 1 FROM portal.notice_attachments n
+          WHERE (n.institution_id,n.notice_id)=(a.institution_id,a.id)) AS has_attachment
+        FROM portal.student_announcements a
         WHERE CAST(:announcement_id AS uuid) IS NULL OR id = :announcement_id
         ORDER BY published_at DESC,id LIMIT :limit
     """), {"limit": limit, "announcement_id": announcement_id}).mappings()]

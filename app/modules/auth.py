@@ -138,6 +138,9 @@ def login(engine: Engine, body: Login, peer: str, jwt_secret: str, allow_demo: b
                 text("INSERT INTO portal.login_failures (rate_key) VALUES (:key)"),
                 [{"key": key} for key in rate_keys],
             )
+            if staff:
+                connection.execute(text("SELECT portal.record_staff_sign_in_failure(:institution,:allow_demo)"),
+                                   {"institution": institution, "allow_demo": allow_demo})
         else:
             refresh_secret = secrets.token_urlsafe(32)
             session_id = connection.execute(text("""

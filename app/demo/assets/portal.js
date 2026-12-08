@@ -1652,6 +1652,10 @@ async function announcementsPage(id = null) {
     const article = node("article", undefined, "course-materials");
     article.append(node("h3", item.title), node("p", formatDate(item.published_at), "muted"),
       node("p", item.body, "lesson-copy"));
+    if (item.has_attachment) article.append(action("Download notice PDF", async () => {
+      const blob = await request("/me/announcements/" + item.id + "/attachment", {blob: true});
+      saveDownload(blob, "notice-attachment.pdf");
+    }, "quiet"));
     card.append(article);
   }
   renderRoute("announcements", "#announcements" + (id ? "/" + id : ""), card);

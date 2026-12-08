@@ -1,5 +1,7 @@
 """Staff approval and inbox operations backed by atomic database transitions."""
 
+from base64 import b64decode
+from binascii import Error as Base64Error
 from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
@@ -7,6 +9,8 @@ from uuid import UUID
 from fastapi import HTTPException
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import Connection, text
+
+from app.modules.assignments import Attachment, MAX_UPLOAD_BYTES, validate_pdf
 
 Kind = Literal["course_publication", "result_publication", "institution_notice"]
 Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
@@ -20,6 +24,7 @@ class ApprovalRequest(BaseModel):
     title: Title | None = None
     message: Reason | None = None
     publish_at: datetime | None = None
+    attachment: Attachment | None = None
 
     @model_validator(mode="after")
     def validate_target(self):
@@ -28,7 +33,7 @@ class ApprovalRequest(BaseModel):
                 raise ValueError("Provide a title and message for an institutional notice.")
             if self.publish_at is not None and self.publish_at.utcoffset() is None:
                 raise ValueError("Include a time zone for scheduled publication.")
-        elif self.target is None or any(x is not None for x in (self.title, self.message, self.publish_at)):
+        elif self.target is None or any(x is not None for x in (self.title, self.message, self.publish_at, self.attachment)):
             raise ValueError("Provide only the record ID for a course or result.")
         return self
 
@@ -40,6 +45,7 @@ class TargetedNotice(BaseModel):
     subject: Title
     message: Reason
     schedule: AwareDatetime | None = None
+    attachment: Attachment | None = None
 
     @model_validator(mode="after")
     def validate_audience(self):
@@ -50,12 +56,28 @@ class TargetedNotice(BaseModel):
 
 class TargetedNoticeBatch(BaseModel):
     notices: Annotated[list[TargetedNotice], Field(min_length=1, max_length=50)]
+    attachment: Attachment | None = None
 
     @model_validator(mode="after")
     def require_distinct_notices(self):
         if len({item.id for item in self.notices}) != len(self.notices):
             raise ValueError("Batch notice IDs must be unique.")
+        if any(item.attachment for item in self.notices):
+            raise ValueError("Use the shared attachment field for a notice batch.")
         return self
+
+
+def notice_pdf(attachment: Attachment | None) -> bytes | None:
+    if attachment is None:
+        return None
+    try:
+        data = b64decode(attachment.data, validate=True)
+    except (Base64Error, ValueError):
+        raise HTTPException(422, "Choose a valid PDF file.") from None
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "The PDF must be 5 MB or smaller.")
+    validate_pdf(attachment.filename, data)
+    return data
 
 
 class ApprovalDecision(BaseModel):
@@ -74,6 +96,11 @@ def require_ok(outcome: str) -> None:
 
 
 def request_approval(connection: Connection, body: ApprovalRequest) -> None:
+    if body.kind == "institution_notice":
+        require_ok(connection.scalar(text("""
+            SELECT portal.publish_notice_with_pdf(:id,NULL,NULL,:title,:message,:publish_at,:document,true)
+        """), {**body.model_dump(exclude={"attachment"}), "document": notice_pdf(body.attachment)}))
+        return
     if body.kind == "result_publication" and not connection.scalar(
         text("SELECT portal.check_marks_release(:id)"), {"id": body.target}
     ):
@@ -90,7 +117,7 @@ def decide(connection: Connection, approval_id: UUID, body: ApprovalDecision) ->
 
 
 def queue(connection: Connection) -> list[dict]:
-    return [dict(row) for row in connection.execute(text("SELECT * FROM portal.staff_approval_queue()")).mappings()]
+    return [dict(row) for row in connection.execute(text("SELECT a.*, portal.staff_notice_pdf(a.id,false) IS NOT NULL AS has_attachment FROM portal.staff_approval_queue() a")).mappings()]
 
 
 def inbox(connection: Connection) -> list[dict]:

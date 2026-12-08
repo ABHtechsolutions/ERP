@@ -1,3 +1,4 @@
+import base64
 import os
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -81,6 +82,8 @@ def test_staff_session_has_one_active_tenant_role(tmp_path):
         audience_path = "/api/v1/staff/targeted-notices"
         notice = {"id":str(uuid4()),"audience_code":"mentees","subject":"Synthetic mentoring reminder",
                   "message":"Your mentoring office is available."}
+        targeted_pdf = b"%PDF-1.4\n%%EOF\n"
+        notice["attachment"] = {"filename":"mentee.pdf", "data":base64.b64encode(targeted_pdf).decode()}
         assert client.post(audience_path,headers=bearer(mentor),json=notice).status_code == 204
         assert client.post(audience_path,headers=bearer(mentor),json=notice).status_code == 204
         scheduled = {**notice,"id":str(uuid4()), "schedule":(datetime.now(UTC)+timedelta(hours=1)).isoformat()}
@@ -92,6 +95,10 @@ def test_staff_session_has_one_active_tenant_role(tmp_path):
         assert notice["id"] not in {item["id"] for item in client.get(news,headers=bearer(student["access_token"])).json()}
         assert scheduled["id"] not in {item["id"] for item in client.get(news,headers=peer_headers).json()}
         assert notice["id"] in {item["id"] for item in client.get(news,headers=peer_headers).json()}
+        download = news + "/" + notice["id"] + "/attachment"
+        assert client.get(download,headers=peer_headers).content == targeted_pdf
+        assert client.get(download,headers=bearer(student["access_token"])).status_code == 404
+        assert client.get(news+"/"+scheduled["id"]+"/attachment",headers=peer_headers).status_code == 404
         pending = client.get("/api/v1/me/notifications",headers=peer_headers).raise_for_status().json()
         delivered = next(item for item in pending if item["record_id"]==notice["id"])
         assert client.put(f"/api/v1/me/notifications/{delivered['id']}/read",headers=peer_headers).status_code == 204
@@ -336,14 +343,30 @@ def test_notice_approval_isolated_and_audited():
         approvals = "/api/v1/staff/approvals"
         decision = approvals + f"/{request_id}/decision"
         inbox = "/api/v1/staff/notifications"
-        item = {"id": request_id, "kind": "institution_notice", "title": "Demo update", "message": "Synthetic message."}
+        pdf = b"%PDF-1.4\n%%EOF\n"
+        attachment = {"filename":"notice.pdf","data":base64.b64encode(pdf).decode()}
+        item = {"id": request_id, "kind": "institution_notice", "title": "Demo update",
+                "message": "Synthetic message.", "attachment": attachment}
+        student_file = f"/api/v1/me/announcements/{request_id}/attachment"
+        staff_file = f"/api/v1/staff/notices/{request_id}/attachment"
+        assert client.post(approvals, headers=submitter, json={**item,"attachment":{**attachment,"data":"bad"}}).status_code == 422
+        assert client.post("/api/v1/staff/auth/login", json={"institution":requester.institution,
+                           "identifier":requester.email,"password":"wrong-password"}).status_code == 401
+        failures = "/api/v1/staff/audit/sign-in-failures"
+        assert client.get(failures,headers=approver).json()[0]["attempts"] == 1
+        assert client.get(failures,headers=outside).json() == []
+        assert client.get(failures,headers=submitter).status_code == 403
         outcome = {"outcome": "approved", "reason": "Reviewed"}
         assert client.post(approvals, headers=submitter, json=item).status_code == 204
         assert client.post(approvals, headers=submitter, json=item).status_code == 204
         assert client.post(approvals, headers=submitter, json={**item, "message": "Changed"}).status_code == 409
         assert client.get("/api/v1/me/announcements", headers=student).json() == []
         [pending] = client.get(approvals, headers=approver).json()
-        assert pending["may_decide"]
+        assert pending["may_decide"] and pending["has_attachment"]
+        assert client.get(student_file,headers=student).status_code == 404
+        assert client.get(staff_file,headers=outside).status_code == 404
+        assert client.get(staff_file,headers=approver).content == pdf
+        assert client.post(approvals,headers=submitter,json={**item,"attachment":None}).status_code == 409
         [notice] = client.get(inbox, headers=approver).json()
         assert notice["kind"] == "approval_requested"
         assert client.get(approvals, headers=outside).json() == []
@@ -360,7 +383,16 @@ def test_notice_approval_isolated_and_audited():
         submitter = select(requester, "professor")
         assert [n["kind"] for n in client.get(inbox, headers=submitter).json()] == ["approval_decided"]
         events = client.get("/api/v1/staff/audit", headers=approver).json()
-        assert [(e["action"], e["after_state"]) for e in events] == [("decide", "approved"), ("submit", "pending")]
+        assert [(e["action"], e["after_state"]) for e in events if e["module"]=="approvals"] == [
+            ("decide", "approved"), ("submit", "pending"),
+        ]
+        assert {e["action"] for e in events if e["module"]=="communications"} == {
+            "attach_notice_pdf","download_notice_pdf",
+        }
+        assert client.get(student_file,headers=student).content == pdf
+        with owner.connect() as connection:
+            assert connection.scalar(text("SELECT count(*) FROM portal.student_notice_downloads WHERE notice_id=:id"),
+                                     {"id":request_id}) == 1
         assert client.get("/api/v1/staff/audit", headers=outside).json() == []
         assert client.get("/api/v1/staff/audit", headers=submitter).status_code == 403
         assert [n["kind"] for n in client.get("/api/v1/me/notifications", headers=student).json()] == ["announcement_published"]
@@ -371,6 +403,7 @@ def test_notice_approval_isolated_and_audited():
         assert client.put(f"{approvals}/{later['id']}/decision", headers=approver, json=outcome).status_code == 204
         assert len(client.get("/api/v1/me/notifications", headers=student).json()) == 1
         assert len(client.get("/api/v1/me/announcements", headers=student).json()) == 1
+        assert client.get(f"/api/v1/me/announcements/{later['id']}/attachment",headers=student).status_code == 404
     owner.dispose()
 
 

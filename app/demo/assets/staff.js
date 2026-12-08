@@ -340,9 +340,10 @@ async function approvalPanel() {
   const items = await api("/approvals");
   panel.replaceChildren(element("h3", "Approvals"));
   const notice = form("Request notice approval", [
-    field("Title", "title"), field("Message", "message", "textarea"),
-  ], async (data) => {
-    await api("/approvals", "POST", { ...data, id: crypto.randomUUID(), kind: "institution_notice" });
+    field("Title", "title"), field("Message", "message", "textarea"), noticeAttachmentField(),
+  ], async ({title, message, pdf}) => {
+    const attachment = pdf?.size ? (await pdfBody(pdf)).attachment : null;
+    await api("/approvals", "POST", {title, message, attachment, id: crypto.randomUUID(), kind: "institution_notice"});
     await approvalPanel();
   });
   panel.append(notice);
@@ -360,6 +361,8 @@ async function approvalPanel() {
     const card = element("article");
     card.append(element("h4", item.title ?? item.kind.replaceAll("_", " ")),
       element("p", item.status.replaceAll("_", " ")), element("p", item.body ?? item.target_id));
+    if (item.has_attachment) card.append(button("Download notice PDF",
+      () => downloadStaffFile("/notices/" + item.id + "/attachment", "notice-attachment.pdf")));
     if (item.reason) card.append(element("p", item.reason));
     if (item.may_decide) {
       const outcome = element("select");
@@ -404,6 +407,13 @@ async function auditPanel() {
   const events = await api("/audit");
   panel.replaceChildren(element("h3", "Audit log"),
     button("Export recent activity CSV", () => downloadStaffFile("/audit-summary.csv", "recent-audit-activity.csv")));
+  panel.append(button("Staff sign-in failures", async () => {
+    const days = await api("/audit/sign-in-failures");
+    panel.replaceChildren(element("h3", "Staff sign-in failures"),
+      button("Back to audit log", auditPanel));
+    if (!days.length) panel.append(element("p", "No failed Staff sign-ins recorded in the past 30 days."));
+    for (const day of days) panel.append(element("p", day.failure_day + " UTC · " + day.attempts));
+  }));
   if (!events.length) panel.append(element("p", "No audit entries."));
   const list = element("ul");
   for (const entry of events) {
@@ -558,6 +568,14 @@ function choices(label, name, options, selected = null) {
 
 function labelFor(stage) {
   return stage.charAt(0).toUpperCase() + stage.slice(1).replaceAll("_", " ");
+}
+
+function noticeAttachmentField() {
+  const wrapper = field("PDF attachment (optional, up to 5 MB)", "pdf", "file");
+  const input = wrapper.querySelector("input");
+  input.required = false;
+  input.accept = "application/pdf,.pdf";
+  return wrapper;
 }
 
 async function pdfBody(file) {
@@ -2073,15 +2091,16 @@ async function targetedNoticePanel(role) {
     select.multiple = audience !== "mentees";
     select.required = audience !== "mentees";
     panel.append(form("Publish or schedule portal notice", [
-      targets, field("Title", "subject"), field("Message", "message", "textarea"),
+      targets, field("Title", "subject"), field("Message", "message", "textarea"), noticeAttachmentField(),
       fillField("Schedule date and time (blank sends now)", "schedule", "", "datetime-local", false),
     ], async data => {
       const selected = Array.from(select.selectedOptions, option => option.value);
       const batch = selected.map(scope => ({id: crypto.randomUUID(), audience_code: audience,
         scope_id: scope || null, subject: data.subject, message: data.message,
         schedule: data.schedule ? new Date(data.schedule).toISOString() : null}));
-      if (batch.length === 1) await api(path, "POST", batch[0]);
-      else await api(path + "/bulk", "POST", {notices: batch});
+      const attachment = data.pdf?.size ? (await pdfBody(data.pdf)).attachment : null;
+      if (batch.length === 1) await api(path, "POST", {...batch[0], attachment});
+      else await api(path + "/bulk", "POST", {notices: batch, attachment});
       await targetedNoticePanel(role);
     }));
   }
@@ -2091,6 +2110,8 @@ async function targetedNoticePanel(role) {
     card.append(element("h4", notice.title),
       element("p", labelFor(notice.audience) + " · " + new Date(notice.published_at).toLocaleString()),
       element("p", notice.recipients + " recipients · " + notice.delivered + " delivered · " + notice.read_count + " read"));
+    if (notice.has_attachment) card.append(button("Download notice PDF",
+      () => downloadStaffFile("/notices/" + notice.id + "/attachment", "notice-attachment.pdf")));
     panel.append(card);
   }
 }

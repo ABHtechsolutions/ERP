@@ -165,6 +165,8 @@ def test_admissions_offer_payment_and_enrollment_share_student_records(tmp_path)
         audit = client.get("/api/v1/staff/audit", headers=manager).raise_for_status().json()
         assert sum(row["module"]=="admissions" and row["action"]=="enroll" for row in audit) == 1
         assert sum(row["action"]=="download_offer" for row in audit) == 1
+        assert sum(row["after_state"]=="application_document" for row in audit) == 2
+        assert sum(row["after_state"]=="interview_calendar" for row in audit) == 1
 
         route = base + f"/public-routes/{program}"
         public_base = "/api/v1/public/admissions/"
