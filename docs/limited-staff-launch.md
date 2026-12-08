@@ -18,3 +18,9 @@ The approved scope is password and authenticator MFA, offline payment verificati
 4. Review and publish portal notices. Verify recipient scope, schedule visibility, PDF attachment access, and read reporting.
 5. Run the full integration suite against a disposable PostgreSQL database. Restore a synthetic staging backup and confirm migration and workflow integrity.
 6. Before activating real accounts, confirm pilot roster, least-privilege grants, audit retention, HTTPS, database restore ownership, monitoring and job alerts in the target environment. Obtain approval before merging to main.
+
+## Production configuration preflight
+
+Run `python -m scripts.check_staff_launch` with the intended deployment environment loaded. Add `--mail RECOVERY`, `--mail STAFF_INVITATION`, `--mail ADMISSIONS`, or `--mail GUARDIAN` for each mail workflow enabled. The check reports missing settings without printing values or connecting to providers or PostgreSQL. A successful check confirms configuration shape only. Verify provider delivery and target staging separately.
+
+For the full production scope, register the institutional OIDC client and account linking policy, authorize a calendar integration, and provision the payment sandbox including webhook signing. Obtain the audit retention period and any approved IP/device collection rules before enabling additional audit collection.
