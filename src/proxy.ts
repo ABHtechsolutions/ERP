@@ -6,7 +6,27 @@ import { NextResponse, type NextRequest } from "next/server";
 const PUBLIC = ["/login", "/forgot-password", "/reset-password", "/auth/callback", "/api/payments/webhook"];
 
 export async function proxy(request: NextRequest) {
-  if (request.nextUrl.pathname === "/shared-student") return NextResponse.next();
+  if (request.nextUrl.pathname === "/shared-student" || request.nextUrl.pathname.startsWith("/shared-student/")) return NextResponse.next();
+  if (process.env.DATA_SOURCE === "shared") {
+    if (!["GET", "HEAD"].includes(request.method)) return new NextResponse(null, { status: 404 });
+    const path = request.nextUrl.pathname;
+    if (path.startsWith("/api/") || path.startsWith("/auth/")) return new NextResponse(null, { status: 404 });
+    const mapped: Record<string, string> = {
+      "/": "dashboard", "/assignments": "assignments", "/academics": "courses", "/academics/courses": "courses",
+      "/academics/quizzes": "quizzes", "/academics/attendance": "attendance", "/academics/timetable": "timetable",
+      "/academics/calendar": "timetable", "/academics/exams": "exams", "/academics/exams/hall-ticket": "exams",
+      "/academics/results": "results", "/academics/notices": "notices", "/fees": "fees", "/notifications": "notifications",
+      "/more/hostel": "logistics", "/more/transport": "logistics", "/more/requests": "leave",
+      "/more/help": "support", "/more/documents": "documents", "/more/profile": "profile",
+    };
+    const detail = path.match(/^\/(assignments|academics\/courses)\/([0-9a-f-]{36})$/i);
+    const target = new URL("/shared-student", request.url);
+    const view = detail ? (detail[1] === "assignments" ? "assignments" : "courses") : mapped[path];
+    if (view) target.searchParams.set("view", view);
+    else if (path !== "/login") target.searchParams.set("unavailable", "1");
+    if (detail) target.searchParams.set("id", detail[2]);
+    return NextResponse.redirect(target);
+  }
   const isPublic = PUBLIC.includes(request.nextUrl.pathname);
   let response = NextResponse.next({ request });
   let signedIn: boolean;

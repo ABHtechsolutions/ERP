@@ -16,3 +16,5 @@ export function backendRequest(path: string, options: RequestInit = {}) {
     ...options, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(5000),
   });
 }
+
+export const recordId = (id?: string) => Boolean(id && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id));
