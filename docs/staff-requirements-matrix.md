@@ -85,6 +85,6 @@ Local staging on port 8012 returned 112 successful role-scoped GET responses acr
 Staff PDF release gaps include:
 
 - Pages 28–29 and 39–40. Federated sign-in, more granular Management breakdowns by batch, faculty and student, task assignment, institutional PDF/Excel reports, audit search, and approved IP/device attribution and retention.
-- Pages 30–32. Mentee fee indicators, failed-quiz and low-mark alerts, batch mentor reports, a Staff-side assignment and quiz authoring workspace, and course performance analytics. Existing assessment authoring APIs and the legacy authoring UI already exist.
+- Pages 30–32. Mentee fee indicators, failed-quiz and low-mark alerts, batch mentor reports, and course performance analytics. The Staff Assessment authoring tool now exposes assignment and quiz draft editing, publishing, previews, and assignment policies through the existing faculty-scoped API. The legacy authoring UI also remains available.
 - Pages 33–36. Batch/section administration, a configurable action-permission editor, and expanded Staff directory filters and profile fields. Existing fixed role and assignment scopes apply.
 - Pages 37–39. Live interview-calendar sync, online payment gateway verification, production email and optional SMS/WhatsApp, and department/batch announcement targeting. Portal delivery, read counts, existing notices, and PDF attachments are available.

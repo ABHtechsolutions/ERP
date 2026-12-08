@@ -169,6 +169,7 @@ function render(data) {
     if (["professor", "assistant_professor"].includes(role)) {
       addTool("Faculty dashboard", "Assigned courses, upcoming classes, and teaching work", () => facultyDashboard(role));
       addTool("Bulk attendance", "Mark and publish a class roster", attendanceDraftsPanel);
+      addTool("Assessment authoring", "Create and publish assignments and quizzes", staffAssessments);
       addTool("Assignment reviews", "Download submissions and provide grades or feedback", facultyReviewsPanel);
     }
     if (["professor","assistant_professor","hod","academic_coordinator"].includes(role)) {
@@ -2216,4 +2217,125 @@ async function targetedNoticePanel(role) {
       () => downloadStaffFile("/notices/" + notice.id + "/attachment", "notice-attachment.pdf")));
     panel.append(card);
   }
+}
+
+function assessmentLocalDate(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+async function staffAssessments() {
+  let data;
+  try {
+    data = await api("/assessments");
+  } catch (error) {
+    if (error.status !== 403) throw error;
+    panel.replaceChildren(element("h3", "Assessment authoring"), element("p", error.message));
+    return;
+  }
+  panel.replaceChildren(element("h3", "Assessment authoring"),
+    button("Create assignment", () => staffAssessmentEditor(data.courses, "assignment")),
+    button("Create quiz", () => staffAssessmentEditor(data.courses, "quiz")));
+  for (const [label, kind, items] of [
+    ["Assignments", "assignment", data.authored_assignments], ["Quizzes", "quiz", data.quizzes],
+  ]) {
+    panel.append(element("h4", label));
+    for (const item of items) {
+      const card = element("article");
+      card.append(element("h4", item.title), element("p", item.published ? "Published" : "Draft"),
+        button(item.published ? "Preview" : "Edit draft", () => staffAssessmentEditor(data.courses, kind, item)));
+      panel.append(card);
+    }
+  }
+  panel.append(element("h4", "Assignment policies"));
+  for (const item of data.assignments) {
+    const card = element("article");
+    card.append(element("h4", item.title), form("Save assignment policy", [
+      fillField("Maximum attempts (blank means unlimited)", "attempt_limit", item.attempt_limit, "number", false),
+      fillField("Late deadline", "late_until", assessmentLocalDate(item.late_until), "datetime-local", false),
+    ], async data => {
+      await api("/assignments/" + item.id + "/policy", "PUT", {
+        attempt_limit: data.attempt_limit ? Number(data.attempt_limit) : null,
+        late_until: data.late_until ? new Date(data.late_until).toISOString() : null,
+      });
+      await staffAssessments();
+    }));
+    panel.append(card);
+  }
+}
+
+function staffAssessmentEditor(courses, kind, item = null) {
+  const quiz = kind === "quiz";
+  const id = item?.id ?? crypto.randomUUID();
+  const path = (quiz ? "/quizzes/" : "/assignments/") + id;
+  panel.replaceChildren(element("h3", item?.published ? "Published " + kind : "Edit " + kind),
+    button("Back to assessments", staffAssessments));
+  if (item?.published) {
+    panel.append(element("h4", item.title), element("p", new Date(item.due_at).toLocaleString()));
+    if (quiz) {
+      for (const question of item.questions) {
+        const choicesList = element("ol");
+        for (const choice of question.choices) choicesList.append(element("li", choice));
+        panel.append(element("p", question.prompt), choicesList, element("p", "Correct choice: " + question.answer));
+      }
+    } else panel.append(element("p", item.instructions), element("p", item.maximum_marks + " marks"));
+    return;
+  }
+  const courseOptions = courses.map(course => [course.id, course.title]);
+  const inputs = [
+    choices("Assigned course", "offering_id", courseOptions, item?.offering_id ?? courseOptions[0][0]),
+    fillField("Title", "title", item?.title),
+    fillField("Deadline", "due_at", assessmentLocalDate(item?.due_at), "datetime-local"),
+  ];
+  const questions = element("div");
+  const types = choices("Accepted file types", "file_types", [["pdf", "PDF"], ["docx", "Word"], ["zip", "ZIP"]]);
+  const fileSelect = types.querySelector("select");
+  fileSelect.multiple = true;
+  fileSelect.required = true;
+  for (const option of fileSelect.options) option.selected = (item?.file_types ?? ["pdf"]).includes(option.value);
+
+  function addQuestion(question) {
+    const box = element("fieldset");
+    box.append(element("legend", "Quiz question"),
+      fillField("Prompt", "prompt", question?.prompt, "textarea"),
+      fillField("Choices (one per line)", "choices", question?.choices.join("\n"), "textarea"),
+      fillField("Correct choice number", "answer", question?.answer ?? 1, "number"),
+      button("Remove question", () => box.remove()));
+    questions.append(box);
+  }
+  if (quiz) {
+    inputs.push(fillField("Time limit in minutes", "duration_minutes", item?.duration_minutes ?? 10, "number"),
+      fillField("Attempts allowed", "attempt_limit", item?.attempt_limit ?? 2, "number"),
+      questions, button("Add question", () => addQuestion()));
+    for (const question of item?.questions ?? [null]) addQuestion(question);
+  } else {
+    inputs.push(fillField("Instructions", "instructions", item?.instructions, "textarea"),
+      fillField("Maximum marks", "maximum_marks", item?.maximum_marks, "number"), types);
+  }
+  panel.append(form("Save draft", inputs, async data => {
+    const base = {offering_id: data.offering_id, title: data.title, due_at: new Date(data.due_at).toISOString()};
+    if (quiz) {
+      if (!questions.children.length) throw new Error("Add at least one question.");
+      const items = Array.from(questions.children, box => ({
+        prompt: box.querySelector('[name="prompt"]').value,
+        choices: box.querySelector('[name="choices"]').value.split(/\r?\n/).map(value => value.trim()).filter(Boolean),
+        answer: Number(box.querySelector('[name="answer"]').value),
+      }));
+      await api(path, "PUT", {...base, questions: items, duration_minutes: Number(data.duration_minutes),
+        attempt_limit: Number(data.attempt_limit)});
+    } else {
+      await api(path + "/draft", "PUT", {...base, instructions: data.instructions,
+        maximum_marks: Number(data.maximum_marks), file_types: Array.from(fileSelect.selectedOptions, value => value.value)});
+    }
+    const latest = await api("/assessments");
+    const saved = (quiz ? latest.quizzes : latest.authored_assignments).find(entry => entry.id === id);
+    if (saved) staffAssessmentEditor(latest.courses, kind, saved);
+    else await staffAssessments();
+    message.textContent = "Draft saved.";
+  }));
+  if (item) panel.append(button("Publish saved " + kind, async () => {
+    await api(path + "/publish", "PUT");
+    await staffAssessments();
+  }));
 }
