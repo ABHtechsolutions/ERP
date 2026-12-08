@@ -1,0 +1,311 @@
+@import "tailwindcss";
+
+@theme {
+  --color-*: initial;
+  --color-white: #ffffff;
+  /* Blue, white and black. Light: white page and cards, black text, blue for buttons and highlights. Dark: near-black page, white text, a lighter blue.
+     Names are kept from the earlier looks ("lime" and "blue" are both the blue accent). Everything here is a variable, so a theme is just new values. */
+  --color-page: #f5f8ff;
+  --color-card: #ffffff;
+  --color-surface: #eef3fe;
+  --color-line: #dbe4f6;
+  --color-field: #eaf0fd;
+  --color-edge: #6b7fb0;
+  --color-ink: #05070d;
+  --color-muted: #424a5c;
+  --color-night: #07090f;
+  --color-night-soft: #161b2b;
+  --color-night-muted: #bcc6dd;
+  --color-on-lime: #ffffff;
+  --color-on-blue: #ffffff;
+  --color-on-red: #ffffff;
+  --color-accent: #1d4ed8;
+  --color-accent-strong: #1640b3;
+  --color-lime: #1d4ed8;
+  --color-lime-deep: #1640b3;
+  --color-lav: #dbe8ff;
+  --color-butter: #edf3ff;
+  --color-blue: #1d4ed8;
+  --color-blue-deep: #1640b3;
+  --color-sky: #1d4ed8;
+  --color-chart: #1d4ed8;
+  --color-chart-rest: #d4e1fa;
+  --color-teal: #1d4ed8;
+  --color-violet: #1d4ed8;
+  --color-violet-soft: #e3ebff;
+  --color-red: #b42318;
+  --color-red-soft: #fef3f2;
+  --color-red-line: #f0c4c0;
+  --color-amber: #7a4900;
+  --color-amber-soft: #fff6dc;
+  --color-amber-line: #ebd08c;
+  --color-amber-fill: #e39b00;
+  --color-green: #1b6e3a;
+  --color-green-soft: #f0f9f3;
+  --color-green-line: #bbddc7;
+
+  --text-*: initial;
+  --text-sm: 14px;
+  --text-sm--line-height: 18px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 24px;
+  --text-xl: 24px;
+  --text-xl--line-height: 32px;
+  --text-2xl: 32px;
+  --text-2xl--line-height: 40px;
+  --text-3xl: 40px;
+  --text-3xl--line-height: 44px;
+  --text-4xl: 64px;
+  --text-4xl--line-height: 64px;
+
+  --radius-*: initial;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+  --radius-2xl: 40px;
+
+  --shadow-*: initial;
+  --shadow-card: 0 0 #0000;
+
+  --font-weight-semibold: 600;
+  --font-weight-bold: 800;
+
+  --font-sans: var(--font-face), system-ui, sans-serif;
+
+  /* Motion. "backwards" holds the first frame during a delay and then lets go, so hover can still move things. */
+  --animate-drift: drift 18s ease-in-out infinite alternate;
+  --animate-rise: rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  --animate-fade: fade 0.3s ease-out backwards;
+  --animate-grow: grow 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.25s backwards;
+  --animate-pop: pop 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) backwards;
+  --animate-roll: roll 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.1s backwards;
+  --animate-draw: draw 1.2s cubic-bezier(0.22, 1, 0.36, 1) 0.2s backwards;
+  --animate-widen: widen 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.2s backwards;
+  --animate-draw-line: wipe 1s cubic-bezier(0.22, 1, 0.36, 1) 0.15s backwards;
+  --animate-seg: seg 0.55s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  --animate-bob: bob 1.4s steps(2, jump-none) infinite alternate;
+  --animate-hop: hop 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Theme variables that are not colours, then the dark theme: only values change, never class names. */
+:root {
+  --dot: rgb(5 7 13 / 0.2);
+  --stripe: rgb(5 7 13 / 0.1);
+  --dot-latest: #1d4ed8;
+  --on-lime-muted: #eaf1ff;
+  --on-lime-line: #3b6ae0;
+  --on-lime-edge: #eaf1ff;
+  --dot-rest: #b9ccf5;
+  --glass-soft: rgb(255 255 255 / 0.72);
+  --glass-bar: rgb(255 255 255 / 0.96);
+  --glass-rim: rgb(255 255 255 / 0.95);
+  --shadow-soft: 0 14px 34px -18px rgb(29 78 216 / 0.3), 0 2px 8px rgb(29 78 216 / 0.07);
+  --shadow-lift: 0 26px 48px -18px rgb(20 50 130 / 0.45), 0 4px 12px rgb(20 50 130 / 0.1);
+  --stage-image: radial-gradient(60rem 44rem at 0% 100%, rgb(29 78 216 / 0.12), transparent 62%), radial-gradient(40rem 30rem at 100% 0%, rgb(96 165 250 / 0.2), transparent 60%), linear-gradient(135deg, #ffffff, #eef4ff);
+  --sheen: none;
+  --rim: rgb(20 50 130 / 0.14);
+  color-scheme: light;
+}
+html[data-theme="dark"] {
+  --color-page: #0a0b0f;
+  --color-card: #111318;
+  --color-surface: #1a1d25;
+  --color-line: #262a35;
+  --color-field: #171a22;
+  --color-edge: #848ba0;
+  --color-ink: #f5f5f5;
+  --color-muted: #aab1c3;
+  --color-night: #161922;
+  --color-night-soft: #232734;
+  --color-night-muted: #bcc3d6;
+  --color-on-lime: #05070d;
+  --color-on-blue: #05070d;
+  --color-on-red: #05070d;
+  --color-accent: #60a5fa;
+  --color-accent-strong: #3b82f6;
+  --color-lime: #60a5fa;
+  --color-lime-deep: #93c5fd;
+  --color-lav: #16294d;
+  --color-butter: #12203d;
+  --color-blue: #60a5fa;
+  --color-blue-deep: #93c5fd;
+  --color-sky: #60a5fa;
+  --color-chart: #60a5fa;
+  --color-chart-rest: #2a3040;
+  --color-teal: #60a5fa;
+  --color-violet: #60a5fa;
+  --color-violet-soft: #14213d;
+  --color-red: #ff8a80;
+  --color-red-soft: #3a1f1d;
+  --color-red-line: #6b2f2b;
+  --color-amber: #f2c14e;
+  --color-amber-soft: #3a321a;
+  --color-amber-line: #6b5a22;
+  --color-amber-fill: #f59e0b;
+  --color-green: #7bdc95;
+  --color-green-soft: #1f3325;
+  --color-green-line: #2f5a3c;
+  --dot: rgb(255 255 255 / 0.18);
+  --stripe: rgb(255 255 255 / 0.1);
+  --dot-latest: #60a5fa;
+  --dot-rest: rgb(255 255 255 / 0.28);
+  --glass-soft: rgb(20 22 30 / 0.74);
+  --glass-bar: rgb(20 22 30 / 0.96);
+  --glass-rim: rgb(255 255 255 / 0.12);
+  --shadow-soft: 0 0 0 1px rgb(255 255 255 / 0.07), 0 24px 40px -26px rgb(0 0 0 / 0.9);
+  --shadow-lift: 0 0 0 1px rgb(96 165 250 / 0.5), 0 28px 48px -22px rgb(0 0 0 / 0.95);
+  --stage-image: radial-gradient(64rem 38rem at 10% -10%, rgb(37 99 235 / 0.32), transparent 62%), radial-gradient(44rem 30rem at 100% 100%, rgb(96 165 250 / 0.1), transparent 60%);
+  --sheen: linear-gradient(155deg, rgb(255 255 255 / 0.055), rgb(255 255 255 / 0) 42%);
+  --rim: rgb(255 255 255 / 0.1);
+  color-scheme: dark;
+  --on-lime-muted: #14264a;
+  --on-lime-line: #3b82f6;
+  --on-lime-edge: #14264a;
+}
+
+@keyframes drift { to { transform: translate3d(-2%, 2%, 0) scale(1.04); } }
+@keyframes rise { from { opacity: 0; transform: translateY(16px); } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes grow { from { transform: scaleY(0); } }
+@keyframes pop { from { opacity: 0; transform: scale(0.4); } }
+@keyframes roll { from { transform: translateY(100%); } }
+@keyframes draw { from { stroke-dasharray: 0 100; } }
+@keyframes widen { from { transform: scaleX(0); } }
+@keyframes wipe { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes seg { from { transform: scaleY(0); } }
+@keyframes bob { to { transform: translateY(-4%); } }
+@keyframes hop { 40% { transform: translateY(-16%) scaleY(1.04); } 70% { transform: translateY(0) scaleY(0.96); } }
+
+body { background-color: var(--color-page); color: var(--color-ink); font-size: 15px; line-height: 24px; }
+button:not(:disabled), summary { cursor: pointer; }
+
+@layer base {
+  /* Home is a set of tiles on the frame. Every other page is a banner and its sections at a reading width, straight on the frame. */
+  main#content { width: 100%; }
+  main#content:not(:has([data-wide])) { max-width: 64rem; margin-inline: auto; }
+  /* In the base layer so a dark surface can change the ring colour with a utility class. */
+  :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+  /* Progress bars and drop-downs in the theme's colours instead of the browser's. */
+  progress { appearance: none; height: 8px; overflow: hidden; border: 0; border-radius: 999px; background: var(--color-line); }
+  progress::-webkit-progress-bar { background: var(--color-line); }
+  progress::-webkit-progress-value { background: var(--color-lime); border-radius: 999px; }
+  progress::-moz-progress-bar { background: var(--color-lime); border-radius: 999px; }
+  select {
+    appearance: none;
+    padding-right: 48px;
+    background: var(--color-white) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%23111113' stroke-width='1.5'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 18px center;
+  }
+
+  summary { list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :root { interpolate-size: allow-keywords; }
+    :where(a[href], button, summary) { transition: transform 0.18s ease, background-color 0.18s ease, color 0.18s ease; }
+    :where(a[href], button):active:not(:disabled) { transform: scale(0.98); }
+    /* Sections open and close smoothly where the browser can do it, and instantly elsewhere. */
+    details::details-content { height: 0; overflow: clip; transition: height 0.3s ease, content-visibility 0.3s allow-discrete; }
+    details[open]::details-content { height: auto; }
+  }
+}
+
+/* Cards and rows answer the pointer with a quieter edge, without moving. */
+@utility lift {
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+  @media (hover: hover) { &:hover { border-color: var(--color-edge); } }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* List items arrive one after another. */
+  .stagger > * { animation: rise 0.45s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+  .stagger > :nth-child(2) { animation-delay: 50ms; }
+  .stagger > :nth-child(3) { animation-delay: 100ms; }
+  .stagger > :nth-child(4) { animation-delay: 150ms; }
+  .stagger > :nth-child(5) { animation-delay: 200ms; }
+  .stagger > :nth-child(n + 6) { animation-delay: 250ms; }
+}
+
+
+/* The stage behind the frame: charcoal. */
+@utility stage { background-color: var(--color-page); background-image: var(--stage-image); background-attachment: fixed; }
+
+/* The frame the whole portal sits in. Nearly opaque, so text on it stays readable. */
+@utility frame { background-color: transparent; }
+
+/* Dots to line up against, for the week grid. */
+@utility dots { background-image: radial-gradient(circle, var(--dot) 1px, transparent 1.5px); background-size: 16px 16px; }
+
+/* Hatching for the part of a bar that is not filled. */
+@utility stripes { background-image: repeating-linear-gradient(135deg, var(--stripe) 0 2px, transparent 2px 6px); }
+
+/* Frosted glass: a dark pane that blurs what is behind it, with a bright rim. The text on it is always white. */
+@utility glass {
+  background-color: rgb(8 10 20 / 0.86);
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  backdrop-filter: blur(12px) saturate(150%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.2), inset 0 1px 0 rgb(255 255 255 / 0.32), 0 6px 18px rgb(0 0 0 / 0.35);
+  color: #fff;
+}
+/* A pane for bars and pills that sit on the page: frosted white in the light theme, dark in the dark one. Its text is the normal ink. */
+@utility glass-soft {
+  background-color: var(--glass-soft);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+  box-shadow: inset 0 0 0 1px var(--glass-rim), var(--shadow-soft);
+}
+/* Cards that answer the pointer: a small rise and a deeper shadow. Touch screens and reduced motion get no movement. */
+@utility hover-rise {
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease, background-color 0.2s ease;
+    &:hover { transform: translateY(-4px); box-shadow: var(--shadow-lift); }
+  }
+}
+@utility no-scrollbar { scrollbar-width: none; &::-webkit-scrollbar { display: none; } }
+/* The soft lift under a card. */
+@utility soft { box-shadow: var(--shadow-soft); background-image: var(--sheen); }
+
+/* Text on the blue accent fill ("lime" is the accent, now blue): white in light, near-black in dark. Re-points the text colours for everything inside. */
+@utility on-lime { --color-ink: var(--color-on-lime); --color-muted: var(--on-lime-muted); --color-line: var(--on-lime-line); --color-edge: var(--on-lime-edge); color: var(--color-on-lime); }
+
+
+@media print {
+  html, html[data-theme="dark"] { color-scheme: light; --color-ink: #000; --color-muted: #444; --color-line: #ccc; --color-edge: #666; --color-page: #fff; --color-card: #fff; --color-surface: #f3f3f3; --color-field: #f3f3f3; --color-night: #fff; --color-night-muted: #444; --color-on-lime: #000; }
+  .no-print { display: none !important; }
+  .stage { background: none !important; }
+  body { background: none !important; }
+  .frame { background: none !important; backdrop-filter: none !important; padding: 0 !important; border-radius: 0 !important; }
+  main { padding: 0 !important; background: none !important; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* Animated icons (see components/icons.tsx). The accent is the app's own accent colour, so icons and buttons always match; one line changes it. Motion plays once, only when
+   the person has not asked for reduced motion: when the link or button around the icon is hovered or focused, or the page it points to is current. */
+.ai { --ai-ac: var(--color-accent); }
+.ai-draw { stroke-dasharray: 1; stroke-dashoffset: 0; }
+.ai-m { transform-box: fill-box; transform-origin: center; }
+.ai-spin, .ai-tick, .ai-tilt { transform-box: view-box; transform-origin: 12px 12px; }
+.ai-swing { transform-box: view-box; transform-origin: 12px 3px; }
+.ai-swing2 { transform-box: view-box; transform-origin: 21.5px 8.8px; }
+@media (prefers-reduced-motion: no-preference) {
+  :is(a, button, summary):is(:hover, :focus-visible) .ai-m,
+  [aria-current="page"] .ai-m { animation: var(--ai-k) var(--ai-t, 0.6s) cubic-bezier(0.22, 1, 0.36, 1); }
+  .ai-blink { --ai-k: ai-blink; } .ai-tilt { --ai-k: ai-tilt; } .ai-write { --ai-k: ai-write; } .ai-lift { --ai-k: ai-lift; }
+  .ai-hop { --ai-k: ai-hop; } .ai-flip { --ai-k: ai-flip; } .ai-rot { --ai-k: ai-rot; } .ai-spin { --ai-k: ai-spin; }
+  .ai-swing { --ai-k: ai-swing; } .ai-swing2 { --ai-k: ai-swing; } .ai-draw { --ai-k: ai-draw; } .ai-pop { --ai-k: ai-pop; }
+  .ai-pulse { --ai-k: ai-pulse; } .ai-tick { --ai-k: ai-tick; --ai-t: 0.9s; }
+}
+@keyframes ai-blink { 45% { transform: scaleY(0.1); } }
+@keyframes ai-tilt { 40% { transform: rotate(-14deg); } 75% { transform: rotate(6deg); } }
+@keyframes ai-write { 35% { transform: translate(-1.6px, 1.6px); } 70% { transform: translate(0.6px, -0.6px); } }
+@keyframes ai-lift { 45% { transform: translateY(-1.8px); } }
+@keyframes ai-hop { 40% { transform: translateY(-2px); } }
+@keyframes ai-flip { 45% { transform: scaleX(0.1); } }
+@keyframes ai-rot { to { transform: rotate(90deg); } }
+@keyframes ai-spin { to { transform: rotate(90deg); } }
+@keyframes ai-swing { 25% { transform: rotate(-14deg); } 55% { transform: rotate(9deg); } 80% { transform: rotate(-3deg); } }
+@keyframes ai-draw { from { stroke-dashoffset: 1; } }
+@keyframes ai-pop { 45% { transform: scale(1.25); } }
+@keyframes ai-pulse { 40% { opacity: 0.2; } }
+@keyframes ai-tick { to { transform: rotate(360deg); } }
