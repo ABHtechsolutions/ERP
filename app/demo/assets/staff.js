@@ -630,6 +630,31 @@ function showApplicantCode(target, type, grant) {
     element("code", grant.token), element("p"), link);
 }
 
+async function applicantCommunications(role, id) {
+  const path = "/admissions/" + id + "/communications";
+  const items = await api(path);
+  panel.replaceChildren(element("h3", "Applicant communication history"),
+    button("Back to application", () => admissionDetails(role, id)));
+  if (role === "admissions") {
+    const contactId = crypto.randomUUID();
+    panel.append(form("Log contact", [
+      choices("Channel", "method", [["phone", "Phone"], ["email", "Email"], ["meeting", "Meeting"]]),
+      field("Contact summary", "details", "textarea"),
+    ], async data => {
+      await api(path, "POST", {...data, id: contactId});
+      await applicantCommunications(role, id);
+    }));
+  }
+  if (!items.length) panel.append(element("p", "No communication history yet."));
+  for (const item of items) {
+    const card = element("article");
+    card.append(element("h4", labelFor(item.kind) + " · " + labelFor(item.channel)),
+      element("p", labelFor(item.status) + " · " + new Date(item.created_at).toLocaleString()));
+    if (item.note) card.append(element("p", item.note));
+    panel.append(card);
+  }
+}
+
 async function admissionDetails(role, id) {
   const entry = (await api("/admissions")).find(item => item.id === id);
   if (!entry) throw new Error("Application unavailable.");
@@ -662,6 +687,9 @@ async function admissionDetails(role, id) {
       panel.prepend(element("p", "Share this 30-day status code and application ID securely."),
         element("p", "Application ID: " + grant.admission_id), element("code", grant.token));
     }));
+  }
+  if (["management", "admissions"].includes(role)) {
+    panel.append(button("Communication history", () => applicantCommunications(role, id)));
   }
   if (role === "admissions" && admissionsSteps[entry.stage]) {
     const destination = admissionsSteps[entry.stage];
@@ -2033,7 +2061,8 @@ async function staffMfaPanel() {
 async function targetedNoticePanel(role) {
   const path = "/targeted-notices";
   const notices = await api(path);
-  panel.replaceChildren(element("h3", "Targeted notices"));
+  panel.replaceChildren(element("h3", "Targeted notices"),
+    button("Export recent delivery CSV", () => downloadStaffFile(path + "/export", "notice-delivery.csv")));
   const audience = role === "management" ? "program" : role === "mentor" ? "mentees" : "course";
   const options = audience === "program" ? (await api("/admissions/programs")).map(row => [row.id,row.name])
     : audience === "course" ? (await api("/faculty-dashboard")).map(row => [row.offering_id,row.title])

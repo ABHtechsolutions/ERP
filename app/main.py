@@ -307,6 +307,21 @@ def create_app(
             active_staff(connection, credentials, ("management", "mentor", "professor", "assistant_professor"))
             return staff_operations.rows(connection, "SELECT * FROM portal.targeted_notice_report()")
 
+    @app.get("/api/v1/staff/targeted-notices/export")
+    def export_targeted_notice_report(credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management", "mentor", "professor", "assistant_professor"))
+            rows = staff_operations.rows(connection, "SELECT * FROM portal.export_targeted_notice_report()")
+        fields = ("id", "title", "audience", "published_at", "recipients", "delivered", "read_count")
+        output = StringIO(newline="")
+        writer = csv.writer(output)
+        writer.writerow(fields)
+        for row in rows:
+            writer.writerow(management_analytics.csv_label(row[field]) if isinstance(row[field], str) else row[field]
+                            for field in fields)
+        return Response(output.getvalue(), media_type="text/csv", headers={"Cache-Control": "no-store",
+                        "Content-Disposition": 'attachment; filename="notice-delivery.csv"'})
+
     def send_targeted_notice(connection: Connection, body: staff_workflows.TargetedNotice):
         staff_operations.run(connection, """
             SELECT portal.send_targeted_notice(:id,:audience_code,:scope_id,:subject,:message,:schedule)
@@ -493,6 +508,21 @@ def create_app(
             active_staff(connection, credentials, ("management",))
             staff_operations.run(connection, "SELECT portal.set_public_admission_route(:program,:counselor_id,:enabled)",
                                  {"program": program_id, **body.model_dump()})
+
+    @app.get("/api/v1/staff/admissions/{admission_id}/communications")
+    def applicant_communication_history(admission_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("admissions", "management"))
+            return staff_operations.rows(connection, "SELECT * FROM portal.admission_communication_history(:id)",
+                                         {"id": admission_id})
+
+    @app.post("/api/v1/staff/admissions/{admission_id}/communications", status_code=204)
+    def log_applicant_contact(admission_id: UUID, body: admissions.ApplicantContact, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("admissions",))
+            staff_operations.run(connection, "SELECT portal.log_admission_contact(:target,:id,:method,:details)",
+                                 {"target": admission_id, **body.model_dump()})
 
     @app.get("/api/v1/staff/admissions/{admission_id}/interview")
     def admission_interview(admission_id: UUID, credentials: Bearer, response: Response):

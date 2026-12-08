@@ -99,6 +99,10 @@ def test_staff_session_has_one_active_tenant_role(tmp_path):
         assert (delivery[notice["id"]]["recipients"],delivery[notice["id"]]["delivered"],
                 delivery[notice["id"]]["read_count"]) == (1,1,1)
         assert (delivery[scheduled["id"]]["recipients"],delivery[scheduled["id"]]["delivered"]) == (1,0)
+        report = client.get(audience_path+"/export",headers=bearer(mentor)).raise_for_status()
+        assert report.headers["cache-control"] == "no-store"
+        assert notice["id"] in report.text and ",1,1,1" in report.text
+        assert notice["message"] not in report.text
         assert client.get(mentees_path, headers=bearer(professor)).status_code == 401
         case = {"id": str(uuid4()), "note": "Synthetic meeting"}
         cases = f"{mentees_path}/{north_peer.student_id}/cases"

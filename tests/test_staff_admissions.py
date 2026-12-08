@@ -9,10 +9,11 @@ from sqlalchemy import create_engine, text
 
 from app.main import create_app
 from scripts.seed_demo import seed
+from scripts.run_mentor_worker import APPLICANT_BODY, APPLICANT_SUBJECT, demo_delivery, run_applicant_updates
 from scripts.seed_staff_demo import add_staff
 
 
-def test_admissions_offer_payment_and_enrollment_share_student_records():
+def test_admissions_offer_payment_and_enrollment_share_student_records(tmp_path):
     owner = create_engine(os.environ["PORTAL_TEST_OWNER_URL"])
     assert owner.url.database == "student_portal_test"
     password = secrets.token_urlsafe(24)
@@ -180,5 +181,31 @@ def test_admissions_offer_payment_and_enrollment_share_student_records():
         assert sum(row["source"]=="website" and row["stage"]=="inquiry" for row in entries) == 1
         assert client.put(route,headers=manager,json={"enabled":False}).status_code == 204
         assert client.get(public_base+campus+"/programs").json() == []
+
+        communications = path + "/communications"
+        log = {"id":str(uuid4()),"method":"phone","details":"Confirmed general availability"}
+        assert client.post(communications,headers=outsider,json=log).status_code == 403
+        assert client.post(communications,headers=other,json=log).status_code == 404
+        for _ in range(2):
+            assert client.post(communications,headers=counselor,json=log).status_code == 204
+        assert client.get(communications,headers=outsider).json() == []
+        queued = client.get(communications,headers=manager).raise_for_status().json()
+        assert sum(row["kind"]=="manual" for row in queued) == 1
+        assert sum(row["kind"]=="interview" for row in queued) == 2
+        assert any(row["kind"]=="stage" and row["note"]=="enrolled" for row in queued)
+        def fail(*args):
+            raise OSError("Synthetic failure")
+        assert run_applicant_updates(owner,fail,synthetic=True) == 0
+        retrying = client.get(communications,headers=manager).json()
+        assert all(row["status"]=="retrying" for row in retrying if row["kind"]!="manual")
+        with owner.begin() as connection:
+            connection.execute(text("UPDATE portal.admission_communications SET retry_at=now() WHERE institution_id=:id"),
+                               {"id":campus_id})
+        deliver = demo_delivery(tmp_path,subject=APPLICANT_SUBJECT,body=APPLICANT_BODY)
+        assert run_applicant_updates(owner,deliver,synthetic=True) >= 1
+        assert run_applicant_updates(owner,deliver,synthetic=True) == 0
+        assert all("Application ID" not in entry.read_text() for entry in tmp_path.glob("*.eml"))
+        delivered = client.get(communications,headers=manager).json()
+        assert all(row["status"]=="delivered" for row in delivered if row["kind"]!="manual")
 
     owner.dispose()

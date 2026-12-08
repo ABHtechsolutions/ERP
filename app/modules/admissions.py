@@ -75,6 +75,12 @@ def submit_inquiry(connection: Connection, campus: str, body: PublicInquiry, pee
     """), {"campus": campus.lower(), "peer": digest, "demo": demo, **body.model_dump()})
 
 
+class ApplicantContact(BaseModel):
+    id: UUID
+    method: Literal["email", "phone", "meeting"]
+    details: Note
+
+
 class Transition(BaseModel):
     stage: Literal["contacted", "counseled", "applied", "documents_verified", "interviewed",
                    "selected", "waitlisted", "rejected"]
