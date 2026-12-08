@@ -103,10 +103,18 @@ function render(data) {
   document.querySelector("#welcome").textContent = data.name;
   document.querySelector("#initials").textContent = data.name.trim().split(/\s+/)
     .slice(0, 2).map(word => Array.from(word)[0]).join("").toUpperCase();
-  roles.replaceChildren(new Option("Choose your role", ""));
-  roles.firstChild.disabled = true;
+  const singleRole = data.roles.length === 1;
+  const roleLabel = document.querySelector('label[for="roles"]');
+  roleLabel.textContent = singleRole ? "Assigned role" : "Active role";
+  roles.replaceChildren();
+  if (!singleRole) {
+    const placeholder = new Option("Choose your role", "");
+    placeholder.disabled = true;
+    roles.add(placeholder);
+  }
   for (const role of data.roles) roles.add(new Option(role.title, role.id));
-  roles.value = data.active_role?.id ?? "";
+  roles.value = data.active_role?.id ?? (singleRole ? data.roles[0].id : "");
+  roles.disabled = singleRole;
   metrics.replaceChildren();
   nav.replaceChildren();
   cards.replaceChildren();
@@ -279,7 +287,7 @@ roles.addEventListener("change", async () => {
     message.textContent = error.message;
     try { render(await api("/workspace")); } catch { reset(); }
   } finally {
-    roles.disabled = false;
+    roles.disabled = roles.options.length === 1;
   }
 });
 
