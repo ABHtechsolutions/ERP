@@ -124,7 +124,9 @@ function render(data) {
   nav.append(home);
   const role = data.active_role?.code;
   if (role) {
-    addTool("Authenticator", "Set up or replace your authentication device", staffMfaPanel);
+    if (document.body.dataset.walkthrough !== "true") {
+      addTool("Authenticator", "Set up or replace your authentication device", staffMfaPanel);
+    }
     addTool("Approvals", "Submit and review requests", approvalPanel);
     addTool("Notifications", "Read updates and decisions", inboxPanel);
     if (["management", "mentor", "professor", "assistant_professor"].includes(role)) {

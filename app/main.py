@@ -74,13 +74,20 @@ def create_app(
             engine.dispose()
 
     limited_launch = os.getenv("PORTAL_LIMITED_STAFF_LAUNCH") == "1"
+    walkthrough = os.getenv("PORTAL_LOCAL_STAFF_WALKTHROUGH") == "1"
+    if walkthrough and (
+        limited_launch or demo_enabled or os.getenv("PORTAL_ENV") != "local-staging"
+        or engine.url.database != "staff_launch_staging" or engine.url.host is not None
+        or not str(engine.url.query.get("host", "")).startswith("/private/tmp/abh-launch-stage.")
+    ):
+        raise ValueError("Staff walkthrough requires the isolated local staging database and launch mode disabled")
     if limited_launch and demo_enabled:
         raise ValueError("Limited Staff launch requires demo mode to be disabled")
     if limited_launch:
         staff_mfa.key()
 
     app = FastAPI(title="ABH Student Portal API", version="0.1.0", lifespan=lifespan)
-    if demo_enabled or limited_launch:
+    if demo_enabled or limited_launch or walkthrough:
         demo_root = Path(__file__).with_name("demo")
         app.mount("/demo/assets", StaticFiles(directory=demo_root / "assets"), name="demo_assets")
 
@@ -102,6 +109,9 @@ def create_app(
             page = (demo_root / "staff.html").read_text(encoding="utf-8")
             if limited_launch:
                 page = page.replace("Local demo · Fictional data", "Staff workspace")
+            if walkthrough:
+                page = page.replace('<body class="staff-page">', '<body class="staff-page" data-walkthrough="true">')
+                page = page.replace("Local demo · Fictional data", "Local walkthrough · Synthetic accounts")
             return HTMLResponse(page, headers={
                 "Cache-Control": "no-store",
                 "Content-Security-Policy": "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
@@ -200,10 +210,14 @@ def create_app(
     def staff_login(body: auth.StaffLogin, request: Request, response: Response):
         response.headers["Cache-Control"] = "no-store"
         peer = request.client.host if request.client is not None else "unknown"
+        if walkthrough and peer not in {"127.0.0.1", "::1"}:
+            raise HTTPException(403, "The Staff walkthrough is available only on localhost")
         return auth.login(engine, body, peer, secret, demo_enabled, staff=True)
 
     @app.post("/api/v1/staff/auth/mfa/setup")
     def prepare_mfa(credentials: Bearer, response: Response):
+        if walkthrough:
+            raise HTTPException(404, "Authenticator setup is unavailable in the local walkthrough")
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
             identity = staff_identity(connection, credentials, allow_enrollment=True)
@@ -212,6 +226,8 @@ def create_app(
 
     @app.post("/api/v1/staff/auth/mfa/confirm")
     def confirm_mfa(body: staff_mfa.Enrollment, credentials: Bearer, response: Response):
+        if walkthrough:
+            raise HTTPException(404, "Authenticator setup is unavailable in the local walkthrough")
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
             identity = staff_identity(connection, credentials, allow_enrollment=True)

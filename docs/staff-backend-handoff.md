@@ -19,3 +19,7 @@ The frontend developer can run FastAPI against their own native PostgreSQL datab
 - POST `/api/v1/staff/auth/logout` with the current Bearer token. Keep access tokens, refresh tokens and credentials out of logs and the repository.
 
 The backend enforces tenant scope and active-role permissions. The frontend can use workspace roles to decide which actions to display.
+
+## Mac walkthrough
+
+For the synthetic staging database already provisioned on the Mac, the API can serve the password-only walkthrough on port 8012. Set `PORTAL_LOCAL_STAFF_WALKTHROUGH=1` with `PORTAL_ENV=local-staging`, demo and limited-launch modes off, and the verified private staging socket. Bind to localhost with `--no-proxy-headers`; this mode is for local viewing only and must not be served through a proxy. The synthetic `launch-role-demo` account has all 13 roles. It can browse each role in turn. Independent approval still needs a second authorized account. Existing MFA enrollments retain their factors; authenticator setup is hidden and unavailable in walkthrough mode.
