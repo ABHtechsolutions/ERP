@@ -932,6 +932,14 @@ async function leaveCalendarPanel(year = new Date().getFullYear()) {
         holidays: data.holidays.split(/\r?\n/).map(line => line.trim()).filter(Boolean)});
       await leaveCalendarPanel(year);
     }));
+  panel.append(form("Save annual carryover policy", [
+    fillField("Maximum carried days (0 disables)", "maximum", 5, "number"),
+    fillField("Last date to use carryover", "expiry", year + "-03-31", "date"),
+  ], async data => {
+    await api("/hr/leave-carryover/" + year, "PUT", {maximum: Number(data.maximum), expiry: data.expiry});
+    message.textContent = "Annual carryover policy saved.";
+  }));
+
 }
 
 async function staffLeaveBalances(review, year = new Date().getFullYear(), employee = "") {
@@ -1072,7 +1080,7 @@ async function logisticsResourcePanel(role, resource, search = "") {
   const pricingPath = "/logistics/resources/" + resource.id + "/fee-rule";
   const rule = await api(pricingPath);
   panel.append(element("p", formatStaffMoney(rule.fee_paise) +
-    (rule.mode === "daily" ? " per booked day" : " per booking") + " · Due " + rule.due_offset + " days after start"));
+    (rule.mode === "monthly" ? " per calendar month" : rule.mode === "daily" ? " per booked day" : " per booking") + " · Due " + rule.due_offset + " days after start"));
   if (resource.kind === "transport") {
     const stopPath = "/logistics/resources/" + resource.id + "/stop-prices";
     const rates = await api(stopPath);
@@ -1089,7 +1097,7 @@ async function logisticsResourcePanel(role, resource, search = "") {
   }
   if (role === "management") {
     panel.append(form("Save pricing for new allocations", [
-      choices("Pricing", "mode", [["flat", "Per booking"], ["daily", "Per booked day"]], rule.mode),
+      choices("Pricing", "mode", [["flat", "Per booking"], ["daily", "Per booked day"], ["monthly", "Per calendar month"]], rule.mode),
       fillField("Rate in rupees", "fee", rule.fee_paise / 100, "number"),
       fillField("Days after start until due", "due_offset", rule.due_offset, "number"),
     ], async data => {

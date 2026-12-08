@@ -32,6 +32,11 @@ class StaffLeaveDecision(BaseModel):
     reason: Note
 
 
+class LeaveCarryover(BaseModel):
+    maximum: Annotated[int, Field(ge=0, le=366)]
+    expiry: date
+
+
 class LeaveCalendar(BaseModel):
     weekdays: Annotated[set[Annotated[int, Field(ge=1, le=7)]], Field(min_length=1, max_length=7)]
     holidays: Annotated[set[date], Field(max_length=366)] = Field(default_factory=set)
@@ -43,7 +48,7 @@ class TransportStopPrice(BaseModel):
 
 
 class LogisticsFeeRule(BaseModel):
-    mode: Literal["flat", "daily"]
+    mode: Literal["flat", "daily", "monthly"]
     fee_paise: Annotated[int, Field(strict=True, ge=0, le=10_000_000_000)]
     due_offset: Annotated[int, Field(ge=0, le=90)]
 

@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 
 from app.main import create_app
 from scripts.seed_staff_demo import add_staff
@@ -134,6 +134,19 @@ def test_staff_leave_and_independent_payroll_review(operations):
     assert client.post(leave,json=later,headers=employee).status_code == 204
     assert client.put(f"{leave}/{later['id']}/decision",json=decision,headers=hr).status_code == 409
 
+    year = today.year + 3
+    for period, count in ((year-1,5),(year,1)):
+        assert client.post(balances,headers=hr,json={**adjustment,"id":str(uuid4()),
+                         "year_no":period,"change_days":count}).status_code == 204
+    expiry = f"{year}-03-31"
+    policy = f"/api/v1/staff/hr/leave-carryover/{year}"
+    assert client.put(policy,headers=employee,json={"maximum":2,"expiry":expiry}).status_code == 403
+    assert client.put(policy,headers=hr,json={"maximum":2,"expiry":expiry}).status_code == 204
+    for start,end,expected in ((f"{year}-03-29",expiry,204),(f"{year}-04-01",f"{year}-04-01",409)):
+        request = {**paid,"id":str(uuid4()),"start_on":start,"end_on":end}
+        assert client.post(leave,json=request,headers=employee).status_code == 204
+        assert client.put(f"{leave}/{request['id']}/decision",json=decision,headers=hr).status_code == expected
+
 
 def test_hostel_and_transport_capacity_and_shared_fee_ledger(operations):
     client, login, north, second, south, _ = operations
@@ -197,6 +210,31 @@ def test_hostel_and_transport_capacity_and_shared_fee_ledger(operations):
     release = f"{url}/{booking['id']}/release"
     assert client.put(release,headers=operator,json={"end_on":first_day.isoformat()}).status_code == 204
     assert client.put(release,headers=operator,json={"end_on":first_day.isoformat()}).status_code == 204
+
+    monthly_route = str(uuid4())
+    assert client.put(f"{base}/resources/{monthly_route}",headers=operator,
+                      json={**route_data,"code":"MONTHLY"}).status_code == 204
+    assert client.put(f"{base}/resources/{monthly_route}/fee-rule",headers=manager,
+                      json={"mode":"monthly","fee_paise":3100,"due_offset":0}).status_code == 204
+    start = later.replace(day=15) + timedelta(days=40)
+    start = start.replace(day=15)
+    end = (start + timedelta(days=35)).replace(day=1) + timedelta(days=10)
+    monthly = {**route_booking,"id":str(uuid4()),"resource_id":monthly_route,"start_on":start.isoformat(),
+               "end_on":end.isoformat(),"student_id":str(second.student_id)}
+    assert client.post(url,headers=operator,json=monthly).status_code == 204
+    owner = create_engine(os.environ["PORTAL_TEST_OWNER_URL"])
+    with owner.begin() as connection:
+        snapshot = connection.execute(text("""
+            SELECT next_month,monthly_paise FROM portal.monthly_logistics_rates WHERE allocation_id=:id
+        """), {"id":monthly["id"]}).one()
+        assert snapshot.next_month.day == 1 and snapshot.monthly_paise == 3100
+        connection.execute(text("""
+            UPDATE portal.monthly_logistics_rates SET next_month=date_trunc('month',current_date)::date
+            WHERE allocation_id=:id
+        """), {"id":monthly["id"]})
+        assert connection.scalar(text("SELECT portal.bill_monthly_logistics()")) == 1
+        assert connection.scalar(text("SELECT portal.bill_monthly_logistics()")) == 0
+    owner.dispose()
 
     # Two independent students compete for the newly available bed.
     candidates = [{**booking,"id":str(uuid4()),"student_id":str(account.student_id)} for account in (north,second)]

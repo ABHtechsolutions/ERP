@@ -119,6 +119,7 @@ def main():
     mode.add_argument("--smtp", action="store_true")
     mode.add_argument("--risk-only", action="store_true")
     parser.add_argument("--applicant-updates", action="store_true")
+    parser.add_argument("--monthly-logistics", action="store_true")
     parser.add_argument("--fee-reminders", action="store_true", help="Deliver enabled institutions’ overdue portal reminders.")
     parser.add_argument("--interval-seconds", type=int, help="Repeat at this interval instead of running once.")
     args = parser.parse_args()
@@ -147,6 +148,10 @@ def main():
                     applicant_sent = run_applicant_updates(engine, applicant_delivery,
                                                            synthetic=args.synthetic_outbox is not None)
                     print(f"Applicant messages delivered: {applicant_sent}", flush=True)
+                if args.monthly_logistics:
+                    with engine.begin() as connection:
+                        billed = connection.scalar(text("SELECT portal.bill_monthly_logistics()"))
+                    print(f"Monthly logistics invoices issued: {billed}", flush=True)
                 if args.fee_reminders:
                     with engine.begin() as connection:
                         reminders = connection.scalar(text("SELECT portal.deliver_scheduled_fee_reminders()"))

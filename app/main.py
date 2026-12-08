@@ -830,6 +830,14 @@ def create_app(
             staff_operations.run(connection, "SELECT portal.set_staff_leave_calendar(:year,:days,:holidays)",
                                  {"year": year, "days": sorted(body.weekdays), "holidays": sorted(body.holidays)})
 
+    @app.put("/api/v1/staff/hr/leave-carryover/{year}", status_code=204)
+    def save_leave_carryover(year: Annotated[int, ApiPath(ge=2000,le=2100)], body: staff_operations.LeaveCarryover,
+                             credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("hr",))
+            staff_operations.run(connection, "SELECT portal.set_leave_carryover(:year,:maximum,:expiry)",
+                                 {"year": year, **body.model_dump()})
+
     @app.get("/api/v1/staff/hr/leave-balances")
     def staff_leave_balances(year: Annotated[int, Query(ge=2000,le=2100)], credentials: Bearer,
                              response: Response, employee: UUID | None = None):
