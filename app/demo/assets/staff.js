@@ -200,7 +200,15 @@ async function selectRole(id) {
   const result = await api("/workspace/role", "PUT", { binding_id: id });
   access = result.access_token;
   render(result.workspace);
-  const data = await api("/dashboard");
+  let data;
+  try {
+    data = await api("/dashboard");
+  } catch (error) {
+    if (error.status !== 412) throw error;
+    message.textContent = error.message;
+    nav.querySelector('[data-tool="Authenticator"]')?.click();
+    return;
+  }
   for (const [label, value] of Object.entries(data.metrics)) {
     const term = document.createElement("dt");
     const count = document.createElement("dd");

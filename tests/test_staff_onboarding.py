@@ -173,3 +173,46 @@ def test_staff_invitation_activation_and_role_revocation(tmp_path, monkeypatch):
             "invite","activation","grant_role","revoke_role",
         }
     owner.dispose()
+
+
+def test_limited_staff_launch_requires_enrollment_before_operations(monkeypatch):
+    monkeypatch.setenv("PORTAL_LIMITED_STAFF_LAUNCH", "1")
+    monkeypatch.setenv("PORTAL_STAFF_MFA_KEY", secrets.token_urlsafe(48))
+    owner = create_engine(os.environ["PORTAL_TEST_OWNER_URL"])
+    assert owner.url.database == "student_portal_test"
+    password = secrets.token_urlsafe(24)
+    north, *_ = seed(owner, "limited-" + secrets.token_hex(4), password)
+    with owner.begin() as connection:
+        add_staff(connection, north.institution_id, "launch", "Launch Staff", password, ("management",))
+    with TestClient(create_app(os.environ["PORTAL_TEST_RUNTIME_URL"], secrets.token_urlsafe(48),
+                               demo_enabled=False)) as client:
+        assert client.get("/demo/staff").status_code == 200
+        assert "Fictional data" not in client.get("/demo/staff").text
+        auth = client.post("/api/v1/staff/auth/login", json={
+            "institution": north.institution, "identifier": "launch", "password": password,
+        }).raise_for_status().json()
+        headers = {"Authorization": "Bearer " + auth["access_token"]}
+        role = client.get("/api/v1/staff/workspace", headers=headers).raise_for_status().json()["roles"][0]
+        selected = client.put("/api/v1/staff/workspace/role", headers=headers,
+                              json={"binding_id": role["id"]}).raise_for_status().json()
+        headers = {"Authorization": "Bearer " + selected["access_token"]}
+        assert client.get("/api/v1/staff/dashboard", headers=headers).status_code == 412
+        assert client.get("/api/v1/staff/fees/offline", headers=headers).status_code == 412
+        setup = client.post("/api/v1/staff/auth/mfa/setup", headers=headers).raise_for_status().json()
+        counter = (int(time.time()) // 30).to_bytes(8, "big")
+        digest = hmac.digest(base64.b32decode(setup["secret"]), counter, "sha1")
+        offset = digest[-1] & 15
+        code = (int.from_bytes(digest[offset:offset+4], "big") & 0x7fffffff) % 1_000_000
+        backup = client.post("/api/v1/staff/auth/mfa/confirm", headers=headers, json={
+            "setup_token": setup["setup_token"], "password": password, "new_code": f"{code:06d}",
+        }).raise_for_status().json()["recovery_codes"][0]
+        assert client.get("/api/v1/staff/dashboard", headers=headers).status_code == 401
+        credentials = {"institution": north.institution, "identifier": "launch", "password": password}
+        assert client.post("/api/v1/staff/auth/login", json=credentials).status_code == 428
+        tokens = client.post("/api/v1/staff/auth/login", json={**credentials, "factor": backup}).raise_for_status().json()
+        headers = {"Authorization": "Bearer " + tokens["access_token"]}
+        selected = client.put("/api/v1/staff/workspace/role", headers=headers,
+                              json={"binding_id": role["id"]}).raise_for_status().json()
+        headers = {"Authorization": "Bearer " + selected["access_token"]}
+        assert client.get("/api/v1/staff/dashboard", headers=headers).status_code == 200
+    owner.dispose()

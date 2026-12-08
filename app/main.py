@@ -73,8 +73,14 @@ def create_app(
         finally:
             engine.dispose()
 
+    limited_launch = os.getenv("PORTAL_LIMITED_STAFF_LAUNCH") == "1"
+    if limited_launch and demo_enabled:
+        raise ValueError("Limited Staff launch requires demo mode to be disabled")
+    if limited_launch:
+        staff_mfa.key()
+
     app = FastAPI(title="ABH Student Portal API", version="0.1.0", lifespan=lifespan)
-    if demo_enabled:
+    if demo_enabled or limited_launch:
         demo_root = Path(__file__).with_name("demo")
         app.mount("/demo/assets", StaticFiles(directory=demo_root / "assets"), name="demo_assets")
 
@@ -93,7 +99,10 @@ def create_app(
 
         @app.get("/demo/staff", include_in_schema=False)
         def staff_demo():
-            return HTMLResponse((demo_root / "staff.html").read_text(encoding="utf-8"), headers={
+            page = (demo_root / "staff.html").read_text(encoding="utf-8")
+            if limited_launch:
+                page = page.replace("Local demo · Fictional data", "Staff workspace")
+            return HTMLResponse(page, headers={
                 "Cache-Control": "no-store",
                 "Content-Security-Policy": "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
                 "X-Content-Type-Options": "nosniff",
@@ -176,10 +185,16 @@ def create_app(
             auth.revoke(connection, identity.session_id)
         return Response(status_code=204)
 
-    def staff_identity(connection: Connection, credentials: HTTPAuthorizationCredentials | None) -> auth.Identity:
+    def staff_identity(connection: Connection, credentials: HTTPAuthorizationCredentials | None,
+                       *, allow_enrollment: bool = False) -> auth.Identity:
         if credentials is None:
             raise auth.unauthorized()
-        return auth.authenticate(connection, credentials.credentials, secret, demo_enabled, staff=True)
+        identity = auth.authenticate(connection, credentials.credentials, secret, demo_enabled, staff=True)
+        if limited_launch and not allow_enrollment and not staff_mfa.enrolled(
+            connection, identity.institution, identity.user_id
+        ):
+            raise HTTPException(412, "Set up your authenticator before opening Staff tools.")
+        return identity
 
     @app.post("/api/v1/staff/auth/login", response_model=auth.Tokens)
     def staff_login(body: auth.StaffLogin, request: Request, response: Response):
@@ -191,7 +206,7 @@ def create_app(
     def prepare_mfa(credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
-            identity = staff_identity(connection, credentials)
+            identity = staff_identity(connection, credentials, allow_enrollment=True)
             staff.activate(connection, identity)
             return staff_mfa.begin_enrollment(identity)
 
@@ -199,7 +214,7 @@ def create_app(
     def confirm_mfa(body: staff_mfa.Enrollment, credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
-            identity = staff_identity(connection, credentials)
+            identity = staff_identity(connection, credentials, allow_enrollment=True)
             staff.activate(connection, identity)
             return {"recovery_codes": staff_mfa.finish_enrollment(connection, identity, body, auth.PASSWORDS)}
 
@@ -211,20 +226,20 @@ def create_app(
     @app.post("/api/v1/staff/auth/logout", status_code=204)
     def staff_logout(credentials: Bearer):
         with engine.begin() as connection:
-            auth.revoke(connection, staff_identity(connection, credentials).session_id)
+            auth.revoke(connection, staff_identity(connection, credentials, allow_enrollment=True).session_id)
         return Response(status_code=204)
 
     @app.get("/api/v1/staff/workspace", response_model=staff.Workspace)
     def staff_workspace(credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
-            return staff.workspace(connection, staff_identity(connection, credentials))
+            return staff.workspace(connection, staff_identity(connection, credentials, allow_enrollment=True))
 
     @app.put("/api/v1/staff/workspace/role", response_model=staff.Access)
     def staff_select_role(body: staff.Selection, credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
-            return staff.select_role(connection, staff_identity(connection, credentials), body.binding_id, secret)
+            return staff.select_role(connection, staff_identity(connection, credentials, allow_enrollment=True), body.binding_id, secret)
 
     @app.get("/api/v1/staff/dashboard", response_model=staff.Dashboard)
     def staff_dashboard(credentials: Bearer, response: Response):
