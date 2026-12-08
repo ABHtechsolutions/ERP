@@ -22,7 +22,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import make_engine, set_identity
 from app.core.pdf import text_pdf
-from app.modules import staff_reporting
+from app.modules import staff_reporting, student_campus
 from app.modules import academic_records, account_setup, admissions, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, management_analytics, notifications, quizzes, staff, staff_accounts, staff_exams, staff_finance, staff_marks, staff_mfa, staff_operations, staff_teaching, staff_workflows, student_documents, student_services, students, support
 
 bearer = HTTPBearer(auto_error=False)
@@ -1494,6 +1494,83 @@ def create_app(
         authenticated(connection, credentials)
         if permission not in student_services.permissions(connection):
             raise HTTPException(403, "Staff permission required")
+
+    @app.get("/api/v1/me/library")
+    def student_library(credentials: Bearer, response: Response, q: str = Query("", max_length=80)):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return student_campus.library(connection, q)
+
+    @app.put("/api/v1/me/library/{operation}/{target}", status_code=204)
+    def change_library_record(operation: Literal["reserve", "cancel", "renew"], target: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            student_campus.change(connection, operation, target)
+
+    @app.get("/api/v1/me/career")
+    def student_career(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return student_campus.career(connection)
+
+    @app.put("/api/v1/me/career/profile", status_code=204)
+    def save_career_profile(body: student_campus.CareerProfile, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            student_campus.save_profile(connection, body)
+
+    @app.put("/api/v1/me/career/openings/{target}/apply", status_code=204)
+    def apply_for_career_opening(target: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            student_campus.change(connection, "apply", target)
+
+    @app.put("/api/v1/me/career/offers/{target}/decision", status_code=204)
+    def respond_to_career_offer(target: UUID, body: student_campus.OfferDecision, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            student_campus.change(connection, "respond", target, body.outcome)
+
+    @app.get("/api/v1/me/alumni")
+    def student_alumni(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return student_campus.alumni(connection)
+
+    @app.put("/api/v1/me/alumni/{target}/request", status_code=204)
+    def request_alumni_mentor(target: UUID, body: student_campus.AlumniRequest, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            student_campus.change(connection, "alumni", target, body.message)
+
+    @app.get("/api/v1/me/chat")
+    def student_chat(credentials: Bearer, response: Response, contact: UUID | None = None):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return student_campus.chat(connection, contact)
+
+    @app.post("/api/v1/me/chat/{contact}", status_code=204)
+    def send_student_chat(contact: UUID, body: student_campus.ChatMessage, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            student_campus.send(connection, contact, body)
+
+    @app.get("/api/v1/staff/student-chat")
+    def staff_student_chat(credentials: Bearer, response: Response, contact: UUID | None = None):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("mentor", "professor", "assistant_professor"))
+            return student_campus.chat(connection, contact)
+
+    @app.post("/api/v1/staff/student-chat/{contact}", status_code=204)
+    def send_staff_student_chat(contact: UUID, body: student_campus.ChatMessage, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("mentor", "professor", "assistant_professor"))
+            student_campus.send(connection, contact, body)
 
     @app.get("/api/v1/me/support")
     def student_support(credentials: Bearer, response: Response, assigned: bool = False):

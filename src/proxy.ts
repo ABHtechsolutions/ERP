@@ -18,13 +18,17 @@ export async function proxy(request: NextRequest) {
       "/academics/results": "results", "/academics/notices": "notices", "/fees": "fees", "/notifications": "notifications",
       "/more/hostel": "logistics", "/more/transport": "logistics", "/more/requests": "leave",
       "/more/help": "support", "/more/documents": "documents", "/more/profile": "profile",
+      "/more/library": "library", "/more/placements": "placements", "/more/alumni": "alumni",
+      "/more/alumni/transcript": "results", "/more/messages": "chat",
     };
-    const detail = path.match(/^\/(assignments|academics\/courses)\/([0-9a-f-]{36})$/i);
+    const detail = path.match(/^\/(assignments|academics\/courses|more\/messages)\/([0-9a-f-]{36})$/i);
     const target = new URL("/shared-student", request.url);
-    const view = detail ? (detail[1] === "assignments" ? "assignments" : "courses") : mapped[path];
+    const view = detail ? (detail[1] === "assignments" ? "assignments" : detail[1] === "more/messages" ? "chat" : "courses") : mapped[path];
     if (view) target.searchParams.set("view", view);
     else if (path !== "/login") target.searchParams.set("unavailable", "1");
     if (detail) target.searchParams.set("id", detail[2]);
+    const query = request.nextUrl.searchParams.get("q");
+    if (view === "library" && query) target.searchParams.set("q", query.slice(0, 80));
     return NextResponse.redirect(target);
   }
   const isPublic = PUBLIC.includes(request.nextUrl.pathname);

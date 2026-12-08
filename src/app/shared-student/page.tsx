@@ -8,10 +8,10 @@ import { backendRequest, enabled, sessionCookie } from "./backend";
 import { StudentView, views, viewLink, type View } from "./views";
 
 export default async function SharedStudent({ searchParams }: {
-  searchParams: Promise<{ error?: string; view?: string; id?: string; lesson?: string; update?: string; unavailable?: string }>;
+  searchParams: Promise<{ error?: string; view?: string; id?: string; lesson?: string; update?: string; unavailable?: string; q?: string }>;
 }) {
   if (!enabled()) notFound();
-  const { error, view: requested, id, lesson, update, unavailable: unsupported } = await searchParams;
+  const { error, view: requested, id, lesson, update, unavailable: unsupported, q } = await searchParams;
   const view = typeof requested === "string" && Object.hasOwn(views, requested) ? requested as View : "assignments";
   const token = (await cookies()).get(sessionCookie)?.value;
   const response = token ? await backendRequest("/me/profile", {
@@ -29,7 +29,7 @@ export default async function SharedStudent({ searchParams }: {
       {update === "invalid" && <Notice tone="red" title="Check your entries or attached file" />}
       {update === "failed" && <Notice tone="red" title="Could not save. Check your access and try again." />}
       {unsupported === "1" && <Notice tone="neutral" title="That screen is unavailable in shared mode">Choose a connected Student screen from the menu.</Notice>}
-      <StudentView view={view} id={id} lessonId={lesson} token={token} />
+      <StudentView view={view} id={id} lessonId={lesson} token={token} query={typeof q === "string" ? q.trim().slice(0, 80) : ""} />
     </main>;
   }
 

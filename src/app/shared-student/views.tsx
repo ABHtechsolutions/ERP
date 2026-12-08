@@ -4,11 +4,14 @@ import { button, Card, Notice } from "@/components/ui";
 import { backendRequest, recordId, sessionPath } from "./backend";
 import { completeLesson, createLeave, createSupport, readNotifications, requestDocument, requestRevaluation, startQuiz, submitAssignment, submitQuiz, updateProfile, uploadFeeProof, updateSupport } from "./actions";
 
+import { AlumniView, ChatView, LibraryView, PlacementsView } from "./campus";
+
 export const views = {
   dashboard: "Dashboard", courses: "Courses", assignments: "Assignments", quizzes: "Quizzes",
   attendance: "Attendance", timetable: "Timetable", exams: "Exams", results: "Results",
   fees: "Fees", logistics: "Hostel and transport", leave: "Leave requests", support: "Support",
   notifications: "Notifications", notices: "Notices", documents: "Documents", profile: "Profile",
+  library: "Library", placements: "Placements", alumni: "Alumni", chat: "Chat",
 } as const;
 export type View = keyof typeof views;
 type Datum = Record<string, unknown>;
@@ -50,7 +53,7 @@ function RecordLink({ view, id, children }: { view: View; id: unknown; children:
   return <Link className={button.text} href={viewLink(view, id)}>{children}</Link>;
 }
 
-export async function StudentView({ view, id, lessonId, token }: { view: View; id?: string; lessonId?: string; token: string }) {
+export async function StudentView({ view, id, lessonId, token, query }: { view: View; id?: string; lessonId?: string; token: string; query: string }) {
   async function get(path: string): Promise<unknown> {
     const response = await backendRequest("/me" + path, { headers: { Authorization: "Bearer " + token } });
     if (!response.ok) throw new BackendError(response.status);
@@ -59,6 +62,14 @@ export async function StudentView({ view, id, lessonId, token }: { view: View; i
   const selected = recordId(id);
   try {
     switch (view) {
+      case "library":
+        return <LibraryView query={query} data={await get("/library?" + new URLSearchParams({ q: query })) as Parameters<typeof LibraryView>[0]["data"]} />;
+      case "placements":
+        return <PlacementsView data={await get("/career") as Parameters<typeof PlacementsView>[0]["data"]} />;
+      case "alumni":
+        return <AlumniView data={await get("/alumni") as Parameters<typeof AlumniView>[0]["data"]} />;
+      case "chat":
+        return <ChatView data={await get("/chat" + (selected ? "?contact=" + id : "")) as Parameters<typeof ChatView>[0]["data"]} />;
       case "dashboard": {
         const data = obj(await get("/dashboard"));
         return <Card><h2 className="font-semibold">{text(obj(data.student).name)}</h2>

@@ -130,6 +130,9 @@ function render(data) {
     addTool("Change password", "Update your Staff sign-in password", staffPasswordPanel);
     addTool("Approvals", "Submit and review requests", approvalPanel);
     addTool("Notifications", "Read updates and decisions", inboxPanel);
+    if (["mentor", "professor", "assistant_professor"].includes(role)) {
+      addTool("Student chat", "Message assigned students", staffChatPanel);
+    }
     if (["management", "mentor", "professor", "assistant_professor"].includes(role)) {
       addTool("Targeted notices", "Send portal notices and see delivery and reads", () => targetedNoticePanel(role));
     }
@@ -2455,5 +2458,28 @@ function staffAssessmentEditor(courses, kind, item = null) {
   if (item) panel.append(button("Publish saved " + kind, async () => {
     await api(path + "/publish", "PUT");
     await staffAssessments();
+  }));
+}
+
+async function staffChatPanel() {
+  const {contacts} = await api("/student-chat");
+  panel.replaceChildren(element("h3", "Student chat"));
+  if (!contacts.length) panel.append(element("p", "No assigned students."));
+  for (const contact of contacts) panel.append(button(contact.name, () => staffChatThread(contact.id)));
+}
+
+async function staffChatThread(id) {
+  const {contact, messages} = await api("/student-chat?contact=" + encodeURIComponent(id));
+  panel.replaceChildren(element("h3", contact.name), button("All conversations", staffChatPanel));
+  for (const message of messages) {
+    const entry = element("article");
+    entry.append(element("strong", message.from_student ? contact.name : "You"),
+      element("p", message.body), element("p", new Date(message.sent_at).toLocaleString()));
+    panel.append(entry);
+  }
+  const operation = crypto.randomUUID();
+  panel.append(form("Send message", [field("Chat message", "body", "textarea")], async ({body}) => {
+    await api("/student-chat/" + id, "POST", {id: operation, body});
+    await staffChatThread(id);
   }));
 }

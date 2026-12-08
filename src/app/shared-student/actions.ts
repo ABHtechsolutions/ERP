@@ -153,3 +153,36 @@ export async function updateSupport(id: string, action: string, form: FormData) 
     id: randomUUID(), action, detail: field(form, "detail"),
   }, "support", id);
 }
+
+export async function libraryAction(operation: string, id: string) {
+  if (!recordId(id) || !["reserve", "cancel", "renew"].includes(operation)) {
+    redirect(sessionPath + "?view=library&update=invalid");
+  }
+  await studentWrite("/library/" + operation + "/" + id, "PUT", null, "library");
+}
+
+export async function saveCareerProfile(form: FormData) {
+  await studentWrite("/career/profile", "PUT", Object.fromEntries(
+    ["headline", "skills", "projects", "links"].map(key => [key, field(form, key)]),
+  ), "placements");
+}
+
+export async function applyOpening(id: string) {
+  if (!recordId(id)) redirect(sessionPath + "?view=placements&update=invalid");
+  await studentWrite("/career/openings/" + id + "/apply", "PUT", null, "placements");
+}
+
+export async function respondCareerOffer(id: string, form: FormData) {
+  if (!recordId(id)) redirect(sessionPath + "?view=placements&update=invalid");
+  await studentWrite("/career/offers/" + id + "/decision", "PUT", { outcome: field(form, "outcome") }, "placements");
+}
+
+export async function requestAlumni(id: string, form: FormData) {
+  if (!recordId(id)) redirect(sessionPath + "?view=alumni&update=invalid");
+  await studentWrite("/alumni/" + id + "/request", "PUT", { message: field(form, "message") }, "alumni");
+}
+
+export async function sendStudentMessage(id: string, messageId: string, form: FormData) {
+  if (!recordId(id) || !recordId(messageId)) redirect(sessionPath + "?view=chat&update=invalid");
+  await studentWrite("/chat/" + id, "POST", { id: messageId, body: field(form, "body") }, "chat", id);
+}
