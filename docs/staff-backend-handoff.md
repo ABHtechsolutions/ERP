@@ -23,3 +23,7 @@ The backend enforces tenant scope and active-role permissions. The frontend can 
 ## Mac walkthrough
 
 For the synthetic staging database already provisioned on the Mac, the API can serve the password-only walkthrough on port 8012. Set `PORTAL_LOCAL_STAFF_WALKTHROUGH=1` with `PORTAL_ENV=local-staging`, demo and limited-launch modes off, and the verified private staging socket. Bind to localhost with `--no-proxy-headers`; this mode is for local viewing only and must not be served through a proxy. The synthetic `launch-role-demo` account has all 13 roles. It can browse each role in turn. Independent approval still needs a second authorized account. Existing MFA enrollments retain their factors; authenticator setup is hidden and unavailable in walkthrough mode.
+
+### Change a Staff password
+
+Authenticated Staff may use `PUT /api/v1/staff/auth/password` with `current_password` and `password`. The workspace also offers **Change password**. The new password must have at least 12 characters. A successful change revokes existing sessions, so the frontend should clear local tokens and require sign-in again.

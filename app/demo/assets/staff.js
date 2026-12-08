@@ -127,6 +127,7 @@ function render(data) {
     if (document.body.dataset.walkthrough !== "true") {
       addTool("Authenticator", "Set up or replace your authentication device", staffMfaPanel);
     }
+    addTool("Change password", "Update your Staff sign-in password", staffPasswordPanel);
     addTool("Approvals", "Submit and review requests", approvalPanel);
     addTool("Notifications", "Read updates and decisions", inboxPanel);
     if (["management", "mentor", "professor", "assistant_professor"].includes(role)) {
@@ -2136,6 +2137,23 @@ function showStaffRecoveryRequest() {
 }
 
 showStaffRecoveryLink();
+
+function staffPasswordPanel() {
+  const newPassword = field("New password (at least 12 characters)", "password", "password");
+  newPassword.querySelector("input").minLength = 12;
+  newPassword.querySelector("input").autocomplete = "new-password";
+  const confirmation = field("Confirm new password", "confirmation", "password");
+  confirmation.querySelector("input").autocomplete = "new-password";
+  const current = field("Current password", "current_password", "password");
+  current.querySelector("input").autocomplete = "current-password";
+  panel.replaceChildren(element("h3", "Change password"),
+    form("Save new password", [current, newPassword, confirmation], async data => {
+      if (data.password !== data.confirmation) throw new Error("The new passwords do not match.");
+      await api("/auth/password", "PUT", {current_password: data.current_password, password: data.password});
+      reset();
+      message.textContent = "Password changed. Sign in with your new password.";
+    }));
+}
 
 async function staffMfaPanel() {
   panel.replaceChildren(element("h3", "Authenticator"), button("Generate setup key", async () => {

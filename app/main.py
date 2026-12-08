@@ -245,6 +245,13 @@ def create_app(
             auth.revoke(connection, staff_identity(connection, credentials, allow_enrollment=True).session_id)
         return Response(status_code=204)
 
+    @app.put("/api/v1/staff/auth/password", status_code=204)
+    def change_staff_password(body: account_setup.PasswordChange, credentials: Bearer):
+        with engine.begin() as connection:
+            identity = staff_identity(connection, credentials)
+            set_identity(connection, identity.institution, identity.user_id)
+            account_setup.change(connection, identity.user_id, body)
+
     @app.get("/api/v1/staff/workspace", response_model=staff.Workspace)
     def staff_workspace(credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"

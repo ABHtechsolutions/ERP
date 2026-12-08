@@ -216,3 +216,35 @@ def test_limited_staff_launch_requires_enrollment_before_operations(monkeypatch)
         headers = {"Authorization": "Bearer " + selected["access_token"]}
         assert client.get("/api/v1/staff/dashboard", headers=headers).status_code == 200
     owner.dispose()
+
+
+
+def test_staff_password_change_revokes_existing_sessions():
+    owner = create_engine(os.environ["PORTAL_TEST_OWNER_URL"])
+    assert owner.url.database == "student_portal_test"
+    original, replacement = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+    north, *_ = seed(owner, "staff-password-" + secrets.token_hex(4), original)
+    with owner.begin() as connection:
+        add_staff(connection, north.institution_id, "password-staff", "Password test", original, ("professor",))
+    with TestClient(create_app(os.environ["PORTAL_TEST_RUNTIME_URL"], secrets.token_urlsafe(48))) as client:
+        base = "/api/v1/staff/auth"
+
+        def login(password):
+            return client.post(base + "/login", json={
+                "institution": north.institution, "identifier": "password-staff", "password": password,
+            })
+
+        tokens = [login(original).raise_for_status().json() for _ in range(2)]
+        headers = [{"Authorization": "Bearer " + session["access_token"]} for session in tokens]
+        payload = {"current_password": original, "password": replacement}
+        path = base + "/password"
+        assert client.put(path, json=payload).status_code == 401
+        assert client.put(path, headers=headers[0], json={**payload, "current_password": "wrong"}).status_code == 422
+        assert client.put(path, headers=headers[0], json={**payload, "password": original}).status_code == 422
+        assert client.put(path, headers=headers[0], json=payload).status_code == 204
+        for session, old_headers in zip(tokens, headers, strict=True):
+            assert client.get("/api/v1/staff/workspace", headers=old_headers).status_code == 401
+            assert client.post(base + "/refresh", json={"refresh_token": session["refresh_token"]}).status_code == 401
+        assert login(original).status_code == 401
+        assert login(replacement).status_code == 200
+    owner.dispose()
