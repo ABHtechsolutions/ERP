@@ -84,6 +84,9 @@ def test_curriculum_attendance_and_course_discussions():
         assert client.post(notices+"/bulk",headers=teacher,json={"notices":[valid]}).status_code == 204
         assert client.post(notices+"/bulk",headers=teacher,json={"notices":[valid]}).status_code == 204
         assert len(client.get(notices,headers=teacher).json()) == 1
+        review_path = "/api/v1/staff/assignment-reviews"
+        assert client.get(review_path, headers=teacher).raise_for_status().json() == []
+        assert client.get(review_path, headers=head).status_code == 403
         analytics = "/api/v1/staff/management/analytics"
         assert client.get(analytics, headers=teacher).status_code == 403
         assert client.get(analytics + "/sales", headers=manager).status_code == 422

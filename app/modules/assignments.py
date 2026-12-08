@@ -295,7 +295,10 @@ def submit(
 
 
 def review_queue(connection: Connection) -> list[dict]:
-    if not connection.scalar(text("SELECT EXISTS(SELECT 1 FROM portal.assignment_reviewers)")):
+    if not connection.scalar(text("""
+        SELECT EXISTS(SELECT 1 FROM portal.staff_actor() WHERE role IN ('professor','assistant_professor'))
+            OR EXISTS(SELECT 1 FROM portal.assignment_reviewers)
+    """)):
         raise HTTPException(403, "Assignment reviewer access is required.")
     return [dict(row) for row in connection.execute(text("SELECT * FROM portal.review_queue()")).mappings()]
 
