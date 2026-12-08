@@ -56,7 +56,7 @@ def decide_leave(connection: Connection, request_id: UUID, decision: LeaveDecisi
 
 
 def leave_proof(connection: Connection, request_id: UUID) -> bytes:
-    pdf = connection.scalar(text("SELECT portal.leave_review_proof(:id)"), {"id": request_id})
+    pdf = connection.scalar(text("SELECT portal.audit_legacy_proof(:id,'leave_proof')"), {"id": request_id})
     if pdf is None:
         raise HTTPException(404, "Proof not available")
     return pdf

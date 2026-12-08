@@ -58,7 +58,7 @@ def review_queue(connection: Connection) -> list[dict]:
 
 
 def review_file(connection: Connection, document: UUID) -> bytes:
-    data = connection.scalar(text("SELECT portal.document_review_attachment(:id)"), {"id": document})
+    data = connection.scalar(text("SELECT portal.audit_legacy_proof(:id,'document_proof')"), {"id": document})
     if data is None:
         raise HTTPException(404, "Document not available for review")
     return data

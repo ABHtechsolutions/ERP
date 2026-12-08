@@ -753,6 +753,12 @@ def test_student_services_decisions_and_published_documents(portal):
         }}).status_code == 422
         assert client.put(doc_path + "?kind=bonafide", headers=first, json=doc).status_code == 204
         assert client.get(doc_path + "/download", headers=second).status_code == 404
+        proof_path = f"/api/v1/staff/documents/{document}/attachment"
+        assert client.get(proof_path, headers=remote).status_code == 404
+        assert client.get(proof_path, headers=reviewer).content == pdf_bytes
+        with owner.connect() as connection:
+            assert connection.scalar(text("SELECT count(*) FROM portal.legacy_download_audit WHERE record_id=:id"),
+                                     {"id": document}) == 1
         issue_document = f"/api/v1/staff/documents/{document}/decision?decision=issued"
         assert client.put(issue_document, headers=remote, json=doc).status_code == 404
         assert client.put(issue_document, headers=reviewer, json=doc).status_code == 204

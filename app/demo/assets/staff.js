@@ -414,6 +414,14 @@ async function auditPanel() {
     if (!days.length) panel.append(element("p", "No failed Staff sign-ins recorded in the past 30 days."));
     for (const day of days) panel.append(element("p", day.failure_day + " UTC · " + day.attempts));
   }));
+  panel.append(button("Legacy proof downloads", async () => {
+    const downloads = await api("/audit/legacy-downloads");
+    panel.replaceChildren(element("h3", "Legacy proof downloads"), button("Back to audit log", auditPanel));
+    if (!downloads.length) panel.append(element("p", "No legacy proof downloads recorded."));
+    for (const entry of downloads) panel.append(element("p", [
+      new Date(entry.occurred_at).toLocaleString(), labelFor(entry.artifact), entry.actor_id, entry.record_id,
+    ].join(" · ")));
+  }));
   if (!events.length) panel.append(element("p", "No audit entries."));
   const list = element("ul");
   for (const entry of events) {

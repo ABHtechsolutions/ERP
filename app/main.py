@@ -367,6 +367,13 @@ def create_app(
             active_staff(connection, credentials, ("management",))
             return staff_operations.rows(connection, "SELECT * FROM portal.staff_sign_in_failure_report()")
 
+    @app.get("/api/v1/staff/audit/legacy-downloads")
+    def legacy_download_audit(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.legacy_download_report()")
+
     @app.get("/api/v1/staff/audit-summary.csv")
     def export_staff_audit_summary(credentials: Bearer):
         with engine.begin() as connection:
