@@ -580,6 +580,12 @@ def test_staff_teaching_course_and_result_publication():
         operator = headers(select(login("approver"), "support"))
         reply = {"id": str(uuid4()), "action": "resolved", "detail": "Synthetic resolution"}
         assert client.post(f"/api/v1/staff/support/{ticket_id}/actions", headers=operator, json=reply).status_code == 200
+        student_actions = f"/api/v1/me/support/{ticket_id}/actions"
+        for action, detail in (("closed","Resolution confirmed"),("feedback","Helpful response")):
+            response = client.post(student_actions,headers=student,json={"id":str(uuid4()),"action":action,"detail":detail})
+            assert response.status_code == 200, response.text
+        final_ticket = client.get(f"/api/v1/staff/support/{ticket_id}",headers=operator).raise_for_status().json()
+        assert final_ticket["status"] == "closed" and final_ticket["feedback"] == "Helpful response"
         inbox = client.get("/api/v1/me/notifications", headers=student).raise_for_status().json()
         assert {"assignment_published", "result_published", "support_response", "payment_outcome"} <= {n["kind"] for n in inbox}
         audit = client.get("/api/v1/staff/audit", headers=management).raise_for_status().json()

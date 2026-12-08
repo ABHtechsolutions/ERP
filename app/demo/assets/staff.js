@@ -487,8 +487,10 @@ async function supportTicket(id) {
   const path = "/support/" + id;
   const ticket = await api(path);
   panel.replaceChildren(element("h3", ticket.subject), button("Back to tickets", supportPanel),
-    element("p", ticket.body));
-  for (const entry of ticket.messages) panel.append(element("p", entry.detail));
+    element("p", labelFor(ticket.status)), element("p", ticket.body));
+  for (const entry of ticket.messages) {
+    panel.append(element("p", labelFor(entry.action) + " · " + entry.detail));
+  }
   if (ticket.status === "in_progress") {
     const actions = element("select");
     actions.name = "action";
@@ -1063,6 +1065,20 @@ async function logisticsResourcePanel(role, resource, search = "") {
   const rule = await api(pricingPath);
   panel.append(element("p", formatStaffMoney(rule.fee_paise) +
     (rule.mode === "daily" ? " per booked day" : " per booking") + " · Due " + rule.due_offset + " days after start"));
+  if (resource.kind === "transport") {
+    const stopPath = "/logistics/resources/" + resource.id + "/stop-prices";
+    const rates = await api(stopPath);
+    for (const rate of rates) panel.append(element("p", rate.stop + " · " + formatStaffMoney(rate.fee_paise)));
+    if (role === "management" && resource.stops.length) {
+      panel.append(form("Save stop rate", [
+        choices("Pickup stop", "stop", resource.stops.map(stop => [stop, stop])),
+        fillField("Rate in rupees (blank uses the route rate)", "fee", "", "number", false),
+      ], async ({stop, fee}) => {
+        await api(stopPath, "PUT", {stop, fee_paise: fee === "" ? null : Math.round(Number(fee) * 100)});
+        await logisticsResourcePanel(role, resource, search);
+      }));
+    }
+  }
   if (role === "management") {
     panel.append(form("Save pricing for new allocations", [
       choices("Pricing", "mode", [["flat", "Per booking"], ["daily", "Per booked day"]], rule.mode),

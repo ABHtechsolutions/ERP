@@ -2,7 +2,7 @@ import csv
 import json
 import os
 from contextlib import asynccontextmanager
-from datetime import UTC, date, datetime
+from datetime import UTC, date
 from hashlib import sha256
 from io import StringIO
 from pathlib import Path
@@ -556,7 +556,7 @@ def create_app(
     def download_admission_interview(admission_id: UUID, credentials: Bearer):
         with engine.begin() as connection:
             active_staff(connection, credentials, ("admissions", "management"))
-            event = connection.execute(text("SELECT * FROM portal.admission_interview(:id)"),
+            event = connection.execute(text("SELECT * FROM portal.admission_interview_calendar(:id)"),
                                        {"id": admission_id}).mappings().one_or_none()
             if event is None:
                 raise HTTPException(404, "Interview unavailable")
@@ -565,10 +565,10 @@ def create_app(
         stamp = "%Y%m%dT%H%M%SZ"
         lines = [
             "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//ABH//Admissions//EN", "BEGIN:VEVENT",
-            f"UID:{admission_id}@admissions.abh.local", "DTSTAMP:" + datetime.now(UTC).strftime(stamp),
+            f"UID:{admission_id}@admissions.abh.local", "DTSTAMP:" + event["updated_at"].astimezone(UTC).strftime(stamp),
             "DTSTART:" + event["starts_at"].astimezone(UTC).strftime(stamp),
             "DTEND:" + event["ends_at"].astimezone(UTC).strftime(stamp),
-            "SUMMARY:Admissions interview", "LOCATION:" + academic_records.calendar_text(event["location"]),
+            f"SEQUENCE:{event['sequence']}", "SUMMARY:Admissions interview", "LOCATION:" + academic_records.calendar_text(event["location"]),
             "END:VEVENT", "END:VCALENDAR",
         ]
         return Response("\r\n".join(map(academic_records.fold_calendar_line, lines)) + "\r\n",
@@ -924,6 +924,21 @@ def create_app(
         with engine.begin() as connection:
             active_staff(connection, credentials, ("management",))
             staff_operations.run(connection, "SELECT portal.set_logistics_fee_rule(:id,:mode,:fee_paise,:due_offset)",
+                                 {"id": resource_id, **body.model_dump()})
+
+    @app.get("/api/v1/staff/logistics/resources/{resource_id}/stop-prices")
+    def transport_stop_prices(resource_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management", "hostel_transport"))
+            return staff_operations.rows(connection, "SELECT * FROM portal.transport_stop_prices_for(:id)",
+                                         {"id": resource_id})
+
+    @app.put("/api/v1/staff/logistics/resources/{resource_id}/stop-prices", status_code=204)
+    def save_transport_stop_price(resource_id: UUID, body: staff_operations.TransportStopPrice, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            staff_operations.run(connection, "SELECT portal.set_transport_stop_price(:id,:stop,:fee_paise)",
                                  {"id": resource_id, **body.model_dump()})
 
     @app.get("/api/v1/staff/logistics/students")

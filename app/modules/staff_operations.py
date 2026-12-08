@@ -37,6 +37,11 @@ class LeaveCalendar(BaseModel):
     holidays: Annotated[set[date], Field(max_length=366)] = Field(default_factory=set)
 
 
+class TransportStopPrice(BaseModel):
+    stop: Title
+    fee_paise: Annotated[int, Field(strict=True, ge=0, le=10_000_000_000)] | None
+
+
 class LogisticsFeeRule(BaseModel):
     mode: Literal["flat", "daily"]
     fee_paise: Annotated[int, Field(strict=True, ge=0, le=10_000_000_000)]

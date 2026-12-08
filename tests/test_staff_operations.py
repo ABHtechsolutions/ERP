@@ -169,6 +169,13 @@ def test_hostel_and_transport_capacity_and_shared_fee_ledger(operations):
     assert client.put(rule,headers=operator,json=daily).status_code == 403
     assert client.put(rule,headers=manager,json=daily).status_code == 204
     assert client.get(rule,headers=outside).status_code == 404
+    stop_prices = f"{base}/resources/{route}/stop-prices"
+    price = {"stop":"Main Library","fee_paise":1500}
+    assert client.put(stop_prices,headers=operator,json=price).status_code == 403
+    assert client.get(stop_prices,headers=outside).json() == []
+    assert client.put(stop_prices,headers=manager,json={**price,"stop":"Unknown"}).status_code == 404
+    assert client.put(stop_prices,headers=manager,json=price).status_code == 204
+    assert client.get(stop_prices,headers=operator).json() == [price]
     route_booking = {**booking,"id":str(uuid4()),"resource_id":route,"pickup_stop":"Main Library"}
     assert client.post(url,headers=operator,json=route_booking).status_code == 204
     assert client.put(f"{base}/resources/{route}",headers=operator,json={**route_data,"stops":["Campus Gate"]}).status_code == 409
@@ -179,12 +186,13 @@ def test_hostel_and_transport_capacity_and_shared_fee_ledger(operations):
     invoice = next(row for row in mine if row["kind"]=="hostel")["invoice_id"]
     fees = client.get("/api/v1/me/fees",headers=student).raise_for_status().json()
     transport_bill = next(row for row in mine if row["kind"]=="transport")["invoice_id"]
-    assert {row["id"]:row["amount_paise"] for row in fees["invoices"]} == {invoice:32500,transport_bill:4000}
+    assert {row["id"]:row["amount_paise"] for row in fees["invoices"]} == {invoice:32500,transport_bill:6000}
     assert next(row for row in fees["invoices"] if row["id"]==transport_bill)["due_on"] == (first_day+timedelta(days=2)).isoformat()
     assert client.put(rule,headers=manager,json={**daily,"fee_paise":2000}).status_code == 204
+    assert client.put(stop_prices,headers=manager,json={**price,"fee_paise":None}).status_code == 204
     assert client.post(url,headers=operator,json=route_booking).status_code == 204
     assert next(row for row in client.get("/api/v1/me/logistics",headers=student).json()
-                if row["kind"]=="transport")["fee_paise"] == 4000
+                if row["kind"]=="transport")["fee_paise"] == 6000
     assert client.get("/api/v1/me/fees",headers=other_student).json()["invoices"] == []
     release = f"{url}/{booking['id']}/release"
     assert client.put(release,headers=operator,json={"end_on":first_day.isoformat()}).status_code == 204

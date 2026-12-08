@@ -108,6 +108,9 @@ def test_admissions_offer_payment_and_enrollment_share_student_records(tmp_path)
         assert client.get(interview,headers=outsider).json() is None
         calendar = client.get(interview+".ics",headers=counselor).raise_for_status()
         assert "BEGIN:VCALENDAR" in calendar.text and "LOCATION:New synthetic room" in calendar.text
+        assert "SEQUENCE:1" in calendar.text
+        assert client.put(interview,headers=counselor,json={**detail,"location":"New synthetic room"}).status_code == 204
+        assert client.get(interview+".ics",headers=counselor).content == calendar.content
         assert client.get(interview+".ics",headers=outsider).status_code == 404
         code_path = path + "/status-code"
         assert client.put(code_path,headers=other).status_code == 404
@@ -166,7 +169,7 @@ def test_admissions_offer_payment_and_enrollment_share_student_records(tmp_path)
         assert sum(row["module"]=="admissions" and row["action"]=="enroll" for row in audit) == 1
         assert sum(row["action"]=="download_offer" for row in audit) == 1
         assert sum(row["after_state"]=="application_document" for row in audit) == 2
-        assert sum(row["after_state"]=="interview_calendar" for row in audit) == 1
+        assert sum(row["after_state"]=="interview_calendar" for row in audit) == 2
 
         route = base + f"/public-routes/{program}"
         public_base = "/api/v1/public/admissions/"
