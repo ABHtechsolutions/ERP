@@ -75,6 +75,15 @@ def test_curriculum_attendance_and_course_discussions():
         outside=login("other","professor")
         student=login("CSE001")
         manager=login("manager","management")
+        notices = "/api/v1/staff/targeted-notices"
+        valid = {"id":"00000000-0000-4000-8000-000000000001","audience_code":"course","scope_id":str(offering),
+                 "subject":"Synthetic batch notice","message":"Class update"}
+        invalid = {**valid,"id":"00000000-0000-4000-8000-000000000002","scope_id":str(uuid4())}
+        assert client.post(notices+"/bulk",headers=teacher,json={"notices":[valid,invalid]}).status_code == 404
+        assert client.get(notices,headers=teacher).json() == []
+        assert client.post(notices+"/bulk",headers=teacher,json={"notices":[valid]}).status_code == 204
+        assert client.post(notices+"/bulk",headers=teacher,json={"notices":[valid]}).status_code == 204
+        assert len(client.get(notices,headers=teacher).json()) == 1
         analytics = "/api/v1/staff/management/analytics"
         assert client.get(analytics, headers=teacher).status_code == 403
         assert client.get(analytics + "/sales", headers=manager).status_code == 422

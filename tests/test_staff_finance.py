@@ -150,6 +150,11 @@ def test_invoice_concession_refund_and_shared_balance():
             "from_on":(today-timedelta(days=1)).isoformat(),"through_on":(today+timedelta(days=1)).isoformat(),
         }).raise_for_status()
         assert "refunded,1,30000" in exported.text and "settled,1,80000" in exported.text
+        due_range = {"from_on":invoice["due_on"],"through_on":invoice["due_on"]}
+        details = client.get(invoices+"/export",headers=manager,params=due_range).raise_for_status()
+        assert invoice_id in details.text and "100000,20000,30000,50000,30000" in details.text
+        isolated = client.get(invoices+"/export",headers=foreign_manager,params=due_range).raise_for_status()
+        assert len(isolated.text.splitlines()) == 1
         assert any(row["action"] == "export" and row["after_state"] == "finance_reconciliation"
                    for row in client.get("/api/v1/staff/audit",headers=manager).json())
         policy = base + "/reminder-policy"

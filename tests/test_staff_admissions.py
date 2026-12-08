@@ -105,6 +105,9 @@ def test_admissions_offer_payment_and_enrollment_share_student_records():
         assert client.put(interview,headers=counselor,json={**detail,"location":"New synthetic room"}).status_code == 204
         assert client.get(interview,headers=manager).json()["location"] == "New synthetic room"
         assert client.get(interview,headers=outsider).json() is None
+        calendar = client.get(interview+".ics",headers=counselor).raise_for_status()
+        assert "BEGIN:VCALENDAR" in calendar.text and "LOCATION:New synthetic room" in calendar.text
+        assert client.get(interview+".ics",headers=outsider).status_code == 404
         code_path = path + "/status-code"
         assert client.put(code_path,headers=other).status_code == 404
         earlier_code = client.put(code_path,headers=counselor).raise_for_status().json()["token"]

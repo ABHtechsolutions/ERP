@@ -491,6 +491,18 @@ async function supportTicket(id) {
       await supportTicket(id);
     }));
   }
+  if (ticket.assignees.length) {
+    const actionId = crypto.randomUUID();
+    panel.append(form("Escalate to another responder", [
+      choices("Responder", "assignee_id", ticket.assignees.map(person => [person.user_id, person.identifier])),
+      field("Reason for escalation", "detail", "textarea"),
+    ], async data => {
+      await api(path + "/actions", "POST", {...data, id: actionId, action: "assigned"});
+      await supportPanel();
+      message.textContent = "Ticket reassigned.";
+    }));
+  }
+
 }
 
 async function financePanel() {
@@ -627,7 +639,8 @@ async function admissionDetails(role, id) {
   if (["management", "admissions"].includes(role)) {
     const interview = await api(path + "/interview");
     if (interview) panel.append(element("p", "Interview " + new Date(interview.starts_at).toLocaleString() +
-      " – " + new Date(interview.ends_at).toLocaleString() + " · " + interview.location));
+      " – " + new Date(interview.ends_at).toLocaleString() + " · " + interview.location),
+      button("Download calendar event", () => downloadStaffFile(path + "/interview.ics", "admissions-interview.ics")));
     if (role === "admissions" && entry.stage === "documents_verified") {
       panel.append(form(interview ? "Reschedule interview" : "Schedule interview", [
         field("Start", "starts_at", "datetime-local"), field("End", "ends_at", "datetime-local"),
@@ -1198,6 +1211,10 @@ async function financeLedgerPanel(role, term = "", overdue = false) {
     form("Filter invoices",[search,pastDue],data => financeLedgerPanel(role,data.term,data.overdue==="true")),
     button("Reconciliation",() => financeReconciliation(role)),
     button("Adjustment queue",() => financeAdjustments(role)));
+  panel.append(form("Export invoice details CSV", [
+    field("Due from", "from_on", "date"), field("Due through", "through_on", "date"),
+    choices("Invoices", "overdue", [["false", "All invoices"], ["true", "Overdue only"]], String(overdue)),
+  ], data => downloadStaffFile("/finance/invoices/export?" + new URLSearchParams(data), "invoice-details.csv")));
   if (role==="management") {
     const {enabled} = await api("/finance/reminder-policy");
     panel.append(button(enabled ? "Disable scheduled fee reminders" : "Enable scheduled fee reminders", async () => {
@@ -2021,16 +2038,24 @@ async function targetedNoticePanel(role) {
   const options = audience === "program" ? (await api("/admissions/programs")).map(row => [row.id,row.name])
     : audience === "course" ? (await api("/faculty-dashboard")).map(row => [row.offering_id,row.title])
     : [["", "My assigned mentees"]];
-  if (options.length) panel.append(form("Publish or schedule portal notice", [
-    choices("Audience", "scope_id", options),
-    field("Title", "subject"), field("Message", "message", "textarea"),
-    fillField("Schedule date and time (blank sends now)", "schedule", "", "datetime-local", false),
-  ], async data => {
-    await api(path, "POST", {id: crypto.randomUUID(), audience_code: audience,
-      scope_id: data.scope_id || null, subject: data.subject, message: data.message,
-      schedule: data.schedule ? new Date(data.schedule).toISOString() : null});
-    await targetedNoticePanel(role);
-  }));
+  if (options.length) {
+    const targets = choices("Audience", "scope_id", options);
+    const select = targets.querySelector("select");
+    select.multiple = audience !== "mentees";
+    select.required = audience !== "mentees";
+    panel.append(form("Publish or schedule portal notice", [
+      targets, field("Title", "subject"), field("Message", "message", "textarea"),
+      fillField("Schedule date and time (blank sends now)", "schedule", "", "datetime-local", false),
+    ], async data => {
+      const selected = Array.from(select.selectedOptions, option => option.value);
+      const batch = selected.map(scope => ({id: crypto.randomUUID(), audience_code: audience,
+        scope_id: scope || null, subject: data.subject, message: data.message,
+        schedule: data.schedule ? new Date(data.schedule).toISOString() : null}));
+      if (batch.length === 1) await api(path, "POST", batch[0]);
+      else await api(path + "/bulk", "POST", {notices: batch});
+      await targetedNoticePanel(role);
+    }));
+  }
   if (!notices.length) panel.append(element("p", "No targeted notices."));
   for (const notice of notices) {
     const card = element("article");

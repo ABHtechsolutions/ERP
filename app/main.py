@@ -2,7 +2,7 @@ import csv
 import json
 import os
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import UTC, date, datetime
 from hashlib import sha256
 from io import StringIO
 from pathlib import Path
@@ -307,13 +307,23 @@ def create_app(
             active_staff(connection, credentials, ("management", "mentor", "professor", "assistant_professor"))
             return staff_operations.rows(connection, "SELECT * FROM portal.targeted_notice_report()")
 
+    def send_targeted_notice(connection: Connection, body: staff_workflows.TargetedNotice):
+        staff_operations.run(connection, """
+            SELECT portal.send_targeted_notice(:id,:audience_code,:scope_id,:subject,:message,:schedule)
+        """, body.model_dump())
+
     @app.post("/api/v1/staff/targeted-notices", status_code=204)
     def publish_targeted_notice(body: staff_workflows.TargetedNotice, credentials: Bearer):
         with engine.begin() as connection:
             active_staff(connection, credentials, ("management", "mentor", "professor", "assistant_professor"))
-            staff_operations.run(connection, """
-                SELECT portal.send_targeted_notice(:id,:audience_code,:scope_id,:subject,:message,:schedule)
-            """, body.model_dump())
+            send_targeted_notice(connection, body)
+
+    @app.post("/api/v1/staff/targeted-notices/bulk", status_code=204)
+    def publish_targeted_notices(body: staff_workflows.TargetedNoticeBatch, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management", "professor", "assistant_professor"))
+            for notice in sorted(body.notices, key=lambda item: item.id):
+                send_targeted_notice(connection, notice)
 
     @app.get("/api/v1/staff/audit")
     def staff_audit(credentials: Bearer, response: Response):
@@ -491,6 +501,27 @@ def create_app(
             active_staff(connection, credentials, ("admissions", "management"))
             rows = staff_operations.rows(connection, "SELECT * FROM portal.admission_interview(:id)", {"id": admission_id})
             return rows[0] if rows else None
+
+    @app.get("/api/v1/staff/admissions/{admission_id}/interview.ics")
+    def download_admission_interview(admission_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("admissions", "management"))
+            event = connection.execute(text("SELECT * FROM portal.admission_interview(:id)"),
+                                       {"id": admission_id}).mappings().one_or_none()
+        if event is None:
+            raise HTTPException(404, "Interview unavailable")
+        stamp = "%Y%m%dT%H%M%SZ"
+        lines = [
+            "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//ABH//Admissions//EN", "BEGIN:VEVENT",
+            f"UID:{admission_id}@admissions.abh.local", "DTSTAMP:" + datetime.now(UTC).strftime(stamp),
+            "DTSTART:" + event["starts_at"].astimezone(UTC).strftime(stamp),
+            "DTEND:" + event["ends_at"].astimezone(UTC).strftime(stamp),
+            "SUMMARY:Admissions interview", "LOCATION:" + academic_records.calendar_text(event["location"]),
+            "END:VEVENT", "END:VCALENDAR",
+        ]
+        return Response("\r\n".join(map(academic_records.fold_calendar_line, lines)) + "\r\n",
+                        media_type="text/calendar", headers={"Cache-Control": "no-store",
+                        "Content-Disposition": 'attachment; filename="admissions-interview.ics"'})
 
     @app.put("/api/v1/staff/admissions/{admission_id}/interview", status_code=204)
     def schedule_admission_interview(admission_id: UUID, body: admissions.Interview, credentials: Bearer):
@@ -1432,6 +1463,25 @@ def create_app(
             active_staff(connection, credentials, ("finance", "management"))
             return staff_operations.rows(connection, "SELECT * FROM portal.finance_invoice_queue(:term,:overdue)",
                                          {"term": term, "overdue": overdue})
+
+    @app.get("/api/v1/staff/finance/invoices/export")
+    def export_finance_invoices(from_on: date, through_on: date, credentials: Bearer, overdue: bool = False):
+        if not 0 <= (through_on - from_on).days <= 366:
+            raise HTTPException(422, "Choose a date range up to 367 days")
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("finance", "management"))
+            rows = staff_operations.rows(connection, "SELECT * FROM portal.finance_invoice_export(:start,:end,:overdue)",
+                                         {"start": from_on, "end": through_on, "overdue": overdue})
+        fields = ("id", "roll_number", "reference", "description", "due_on", "face_paise", "credits_paise",
+                  "refunds_paise", "net_paid_paise", "outstanding_paise")
+        output = StringIO(newline="")
+        writer = csv.writer(output)
+        writer.writerow(fields)
+        for row in rows:
+            writer.writerow(management_analytics.csv_label(row[key]) if isinstance(row[key], str) else row[key]
+                            for key in fields)
+        return Response(output.getvalue(), media_type="text/csv", headers={"Cache-Control": "no-store",
+                        "Content-Disposition": 'attachment; filename="invoice-details.csv"'})
 
     @app.post("/api/v1/staff/finance/invoices", status_code=204)
     def issue_finance_invoice(body: staff_finance.StaffInvoiceCreate, credentials: Bearer):

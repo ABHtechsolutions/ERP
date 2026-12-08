@@ -389,7 +389,7 @@ def test_staff_teaching_course_and_result_publication():
         connection.execute(text("INSERT INTO portal.memberships(institution_id,user_id) VALUES (:campus,:user)"),
                            {"campus": campus_id, "user": approver})
         for user, login, roles in ((person, "demo-reviewer", ("professor","exam_cell","support","finance")),
-                                    (approver, "approver", ("management",))):
+                                    (approver, "approver", ("management","support"))):
             params = {"campus": campus_id, "user": user, "login": login}
             connection.execute(text("""
                 INSERT INTO portal.staff_profiles(institution_id,user_id,full_name) VALUES(:campus,:user,:login)
@@ -526,9 +526,21 @@ def test_staff_teaching_course_and_result_publication():
         assert client.get(transfer + "/proof", headers=finance).content.startswith(b"%PDF")
         assert client.put(transfer + "/decision", headers=finance,
                           json={"settled": True, "note": "Verified synthetic transfer"}).status_code == 204
+        with owner.begin() as connection:
+            connection.execute(text("""
+                INSERT INTO portal.support_category_routes(institution_id,category,assignee_id)
+                SELECT institution_id,category,:recipient FROM portal.support_tickets WHERE id=:ticket
+            """), {"ticket":ticket_id,"recipient":approver})
         operator = headers(select(finance_token, "support"))
         assert [row["id"] for row in client.get("/api/v1/staff/support", headers=operator).json()] == [str(ticket_id)]
         assert client.get(f"/api/v1/staff/support/{ticket_id}", headers=management).status_code == 403
+        support_path = f"/api/v1/staff/support/{ticket_id}"
+        [recipient] = client.get(support_path,headers=operator).raise_for_status().json()["assignees"]
+        assert recipient["user_id"] == str(approver)
+        escalation = {"id":str(uuid4()),"action":"assigned","detail":"Synthetic escalation","assignee_id":str(approver)}
+        assert client.post(support_path+"/actions",headers=operator,json=escalation).status_code == 200
+        assert client.get(support_path,headers=operator).status_code == 404
+        operator = headers(select(login("approver"), "support"))
         reply = {"id": str(uuid4()), "action": "resolved", "detail": "Synthetic resolution"}
         assert client.post(f"/api/v1/staff/support/{ticket_id}/actions", headers=operator, json=reply).status_code == 200
         inbox = client.get("/api/v1/me/notifications", headers=student).raise_for_status().json()

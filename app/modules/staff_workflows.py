@@ -48,6 +48,16 @@ class TargetedNotice(BaseModel):
         return self
 
 
+class TargetedNoticeBatch(BaseModel):
+    notices: Annotated[list[TargetedNotice], Field(min_length=1, max_length=50)]
+
+    @model_validator(mode="after")
+    def require_distinct_notices(self):
+        if len({item.id for item in self.notices}) != len(self.notices):
+            raise ValueError("Batch notice IDs must be unique.")
+        return self
+
+
 class ApprovalDecision(BaseModel):
     outcome: Literal["approved", "rejected", "changes_requested"]
     reason: Reason
