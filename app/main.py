@@ -808,6 +808,21 @@ def create_app(
             return staff_operations.rows(connection, "SELECT * FROM portal.staff_leave_list(:review)",
                                          {"review": for_review})
 
+    @app.get("/api/v1/staff/hr/leave-calendar/{year}")
+    def leave_calendar(year: Annotated[int, ApiPath(ge=2000,le=2100)], credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials)
+            return staff_operations.rows(connection, "SELECT * FROM portal.staff_leave_calendar(:year)", {"year": year})[0]
+
+    @app.put("/api/v1/staff/hr/leave-calendar/{year}", status_code=204)
+    def save_leave_calendar(year: Annotated[int, ApiPath(ge=2000,le=2100)], body: staff_operations.LeaveCalendar,
+                            credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("hr",))
+            staff_operations.run(connection, "SELECT portal.set_staff_leave_calendar(:year,:days,:holidays)",
+                                 {"year": year, "days": sorted(body.weekdays), "holidays": sorted(body.holidays)})
+
     @app.get("/api/v1/staff/hr/leave-balances")
     def staff_leave_balances(year: Annotated[int, Query(ge=2000,le=2100)], credentials: Bearer,
                              response: Response, employee: UUID | None = None):
@@ -893,6 +908,23 @@ def create_app(
             staff_operations.run(connection, """
                 SELECT portal.save_logistics_resource(:id,:kind,:code,:title,:stops,:capacity,:fee_paise,:active)
             """, {"id": resource_id, **body.model_dump()})
+
+    @app.get("/api/v1/staff/logistics/resources/{resource_id}/fee-rule")
+    def logistics_fee_rule(resource_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management", "hostel_transport"))
+            rows = staff_operations.rows(connection, "SELECT * FROM portal.logistics_fee_rule(:id)", {"id": resource_id})
+            if not rows:
+                raise HTTPException(404, "Logistics resource unavailable")
+            return rows[0]
+
+    @app.put("/api/v1/staff/logistics/resources/{resource_id}/fee-rule", status_code=204)
+    def save_logistics_fee_rule(resource_id: UUID, body: staff_operations.LogisticsFeeRule, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            staff_operations.run(connection, "SELECT portal.set_logistics_fee_rule(:id,:mode,:fee_paise,:due_offset)",
+                                 {"id": resource_id, **body.model_dump()})
 
     @app.get("/api/v1/staff/logistics/students")
     def logistics_students(credentials: Bearer, response: Response,

@@ -32,6 +32,17 @@ class StaffLeaveDecision(BaseModel):
     reason: Note
 
 
+class LeaveCalendar(BaseModel):
+    weekdays: Annotated[set[Annotated[int, Field(ge=1, le=7)]], Field(min_length=1, max_length=7)]
+    holidays: Annotated[set[date], Field(max_length=366)] = Field(default_factory=set)
+
+
+class LogisticsFeeRule(BaseModel):
+    mode: Literal["flat", "daily"]
+    fee_paise: Annotated[int, Field(strict=True, ge=0, le=10_000_000_000)]
+    due_offset: Annotated[int, Field(ge=0, le=90)]
+
+
 class LeaveBalanceAdjustment(BaseModel):
     id: UUID
     employee: UUID

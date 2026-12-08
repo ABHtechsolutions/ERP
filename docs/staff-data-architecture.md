@@ -79,3 +79,9 @@ The worker supports `--applicant-updates`. Grant its dedicated database login ex
 - **Calendar sync** requires the provider, calendar owner or resource ID, OAuth registration and redirect URL, authorized scopes, and rules for which interview details can be shared.
 - **Payments** require the selected gateway, a sandbox merchant or account ID, supported currency and payment methods, API and webhook credentials kept in a secret store, and the test webhook URL. Confirm settlement, refund and reconciliation behavior in the sandbox.
 - **SMS or WhatsApp**, if in scope, requires the provider sandbox, sender ID or business phone number, approved message templates, opt-in rules and a delivery webhook.
+
+### Leave calendars and booking fee rules
+
+HR can configure working weekdays and holiday exclusions by calendar year. Configured years count only working days toward approved leave balances. Unconfigured years use calendar days. A calendar cannot be changed after paid leave has been approved for the affected year. Manual year-end balance adjustments are available; automatic carryover and expiry are not configured.
+
+Management can set a flat amount per booking or a daily rate per room or route, plus an invoice due-date offset. Daily pricing counts the start date and excludes the departure date. Existing invoices retain their original price. Early departure frees capacity and leaves shared-ledger credits or refunds to the existing finance workflow. Recurring billing and stop-specific rates are outside this rule.

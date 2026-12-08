@@ -876,6 +876,7 @@ async function leavePanel(review) {
   const records = await api(path + (review ? "?for_review=true" : ""));
   panel.replaceChildren(element("h3", review ? "Leave review" : "My leave"));
   panel.append(button("Leave balances", () => staffLeaveBalances(review)));
+  if (review) panel.append(button("Leave calendar", () => leaveCalendarPanel()));
   if (!review) {
     panel.append(form("Submit leave request", [
       choices("Leave type", "kind", [["annual", "Annual"], ["sick", "Sick"], ["personal", "Personal"], ["unpaid", "Unpaid"]]),
@@ -906,6 +907,23 @@ async function leavePanel(review) {
   }
 }
 
+async function leaveCalendarPanel(year = new Date().getFullYear()) {
+  const path = "/hr/leave-calendar/" + year;
+  const calendar = await api(path);
+  panel.replaceChildren(element("h3", "Leave calendar"),
+    button("Back to leave", () => leavePanel(true)),
+    form("View year", [fillField("Calendar year", "year", year, "number")],
+      data => leaveCalendarPanel(data.year)),
+    form("Save workdays and holidays", [
+      fillField("Workdays (1 = Monday, 7 = Sunday, comma-separated)", "weekdays", calendar.weekdays.join(",")),
+      fillField("Holidays (YYYY-MM-DD, one per line)", "holidays", calendar.holidays.join("\n"), "textarea", false),
+    ], async data => {
+      await api(path, "PUT", {weekdays: data.weekdays.split(",").map(Number),
+        holidays: data.holidays.split(/\r?\n/).map(line => line.trim()).filter(Boolean)});
+      await leaveCalendarPanel(year);
+    }));
+}
+
 async function staffLeaveBalances(review, year = new Date().getFullYear(), employee = "") {
   const path = "/hr/leave-balances";
   const query = new URLSearchParams({year});
@@ -922,7 +940,7 @@ async function staffLeaveBalances(review, year = new Date().getFullYear(), emplo
   panel.append(form("View balances", filters, data => staffLeaveBalances(review, data.year, data.employee || "")));
   if (!balances.length) panel.append(element("p", "No calendar-day allocations for this year."));
   for (const row of balances) panel.append(element("p", labelFor(row.kind) + " · " + row.remaining_days +
-    " remaining of " + row.allocated_days + " calendar days · " + row.used_days + " used"));
+    " remaining of " + row.allocated_days + " leave days · " + row.used_days + " used"));
   if (review && employee) {
     panel.append(form("Adjust allocation", [
       choices("Leave type", "category", [["annual", "Annual"], ["sick", "Sick"], ["personal", "Personal"]]),
@@ -1041,6 +1059,22 @@ async function logisticsResourcePanel(role, resource, search = "") {
   const path = "/logistics/allocations";
   const rows = await api(path + "?resource_id=" + resource.id);
   panel.replaceChildren(element("h3", resource.title), button("Back to rooms and routes", () => logisticsPanel(role)));
+  const pricingPath = "/logistics/resources/" + resource.id + "/fee-rule";
+  const rule = await api(pricingPath);
+  panel.append(element("p", formatStaffMoney(rule.fee_paise) +
+    (rule.mode === "daily" ? " per booked day" : " per booking") + " · Due " + rule.due_offset + " days after start"));
+  if (role === "management") {
+    panel.append(form("Save pricing for new allocations", [
+      choices("Pricing", "mode", [["flat", "Per booking"], ["daily", "Per booked day"]], rule.mode),
+      fillField("Rate in rupees", "fee", rule.fee_paise / 100, "number"),
+      fillField("Days after start until due", "due_offset", rule.due_offset, "number"),
+    ], async data => {
+      await api(pricingPath, "PUT", {mode: data.mode, fee_paise: Math.round(Number(data.fee) * 100),
+        due_offset: Number(data.due_offset)});
+      await logisticsResourcePanel(role, resource, search);
+    }));
+  }
+
   if (role === "hostel_transport") {
     panel.append(form("Save room or route", resourceFields(resource), async (data) => {
       await saveResource(resource.id, data);

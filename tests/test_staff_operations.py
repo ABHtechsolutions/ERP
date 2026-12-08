@@ -109,21 +109,28 @@ def test_staff_leave_and_independent_payroll_review(operations):
     assert all("Synthetic" not in str(e) for e in events)
 
     balances = "/api/v1/staff/hr/leave-balances"
-    adjustment = {"id":str(uuid4()), "employee":str(ids["employee"]), "year_no":(today+timedelta(days=1)).year,
+    days = today.replace(year=today.year + 1, month=6, day=10)
+    holiday = days + timedelta(days=1)
+    calendar_path = f"/api/v1/staff/hr/leave-calendar/{days.year}"
+    calendar = {"weekdays":[1,2,3,4,5,6,7],"holidays":[holiday.isoformat()]}
+    assert client.put(calendar_path,json=calendar,headers=employee).status_code == 403
+    assert client.put(calendar_path,json=calendar,headers=hr).status_code == 204
+    assert client.get(calendar_path,headers=other_hr).json()["holidays"] == []
+    adjustment = {"id":str(uuid4()), "employee":str(ids["employee"]), "year_no":days.year,
                   "category":"annual","change_days":1,"explanation":"Initial calendar-day allocation"}
     assert client.post(balances,json=adjustment,headers=other_hr).status_code == 404
     assert client.post(balances,json=adjustment,headers=employee).status_code == 403
     for _ in range(2):
         assert client.post(balances,json=adjustment,headers=hr).status_code == 204
-    days = today + timedelta(days=1)
-    paid = {**request,"id":str(uuid4()),"kind":"annual","start_on":days.isoformat(),"end_on":days.isoformat()}
+    paid = {**request,"id":str(uuid4()),"kind":"annual","start_on":days.isoformat(),"end_on":holiday.isoformat()}
     assert client.post(leave,json=paid,headers=employee).status_code == 204
     assert client.put(f"{leave}/{paid['id']}/decision",json=decision,headers=hr).status_code == 204
     [balance] = client.get(balances,params={"year":days.year},headers=employee).raise_for_status().json()
     assert balance == {"kind":"annual","allocated_days":1,"used_days":1,"remaining_days":0}
+    assert client.put(calendar_path,json={**calendar,"holidays":[]},headers=hr).status_code == 409
     assert client.post(balances,json={**adjustment,"id":str(uuid4()),"change_days":-1},headers=hr).status_code == 409
-    later = {**paid,"id":str(uuid4()),"start_on":(days+timedelta(days=1)).isoformat(),
-             "end_on":(days+timedelta(days=1)).isoformat()}
+    later = {**paid,"id":str(uuid4()),"start_on":(days+timedelta(days=2)).isoformat(),
+             "end_on":(days+timedelta(days=2)).isoformat()}
     assert client.post(leave,json=later,headers=employee).status_code == 204
     assert client.put(f"{leave}/{later['id']}/decision",json=decision,headers=hr).status_code == 409
 
@@ -157,6 +164,11 @@ def test_hostel_and_transport_capacity_and_shared_fee_ledger(operations):
     assert client.post(url,headers=operator,json=booking).status_code == 204
     assert client.post(url,headers=operator,json={**booking,"id":str(uuid4()),"student_id":str(second.student_id)}).status_code == 409
     assert client.post(url,headers=operator,json={**booking,"id":str(uuid4()),"resource_id":route,"pickup_stop":"Unknown"}).status_code == 422
+    rule = f"{base}/resources/{route}/fee-rule"
+    daily = {"mode":"daily","fee_paise":1000,"due_offset":2}
+    assert client.put(rule,headers=operator,json=daily).status_code == 403
+    assert client.put(rule,headers=manager,json=daily).status_code == 204
+    assert client.get(rule,headers=outside).status_code == 404
     route_booking = {**booking,"id":str(uuid4()),"resource_id":route,"pickup_stop":"Main Library"}
     assert client.post(url,headers=operator,json=route_booking).status_code == 204
     assert client.put(f"{base}/resources/{route}",headers=operator,json={**route_data,"stops":["Campus Gate"]}).status_code == 409
@@ -166,7 +178,13 @@ def test_hostel_and_transport_capacity_and_shared_fee_ledger(operations):
     assert client.get("/api/v1/me/logistics",headers=other_student).json() == []
     invoice = next(row for row in mine if row["kind"]=="hostel")["invoice_id"]
     fees = client.get("/api/v1/me/fees",headers=student).raise_for_status().json()
-    assert [(row["id"],row["amount_paise"]) for row in fees["invoices"]] == [(invoice,32500)]
+    transport_bill = next(row for row in mine if row["kind"]=="transport")["invoice_id"]
+    assert {row["id"]:row["amount_paise"] for row in fees["invoices"]} == {invoice:32500,transport_bill:4000}
+    assert next(row for row in fees["invoices"] if row["id"]==transport_bill)["due_on"] == (first_day+timedelta(days=2)).isoformat()
+    assert client.put(rule,headers=manager,json={**daily,"fee_paise":2000}).status_code == 204
+    assert client.post(url,headers=operator,json=route_booking).status_code == 204
+    assert next(row for row in client.get("/api/v1/me/logistics",headers=student).json()
+                if row["kind"]=="transport")["fee_paise"] == 4000
     assert client.get("/api/v1/me/fees",headers=other_student).json()["invoices"] == []
     release = f"{url}/{booking['id']}/release"
     assert client.put(release,headers=operator,json={"end_on":first_day.isoformat()}).status_code == 204
