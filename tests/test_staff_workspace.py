@@ -538,11 +538,22 @@ def test_staff_teaching_course_and_result_publication():
         draft = {"offering_id": str(other_offering), "title": "Scoped assignment", "instructions": "Synthetic",
                  "due_at": (datetime.now(UTC) + timedelta(days=2)).isoformat(),
                  "maximum_marks": 20, "file_types": ["pdf"]}
-        path = f"/api/v1/staff/assignments/{uuid4()}"
+        assignment_id = str(uuid4())
+        path = f"/api/v1/staff/assignments/{assignment_id}"
+        student_assignment = f"/api/v1/me/assignments/{assignment_id}"
         assert client.put(path + "/draft", headers=headers(professor), json=draft).status_code == 404
         assert client.put(path + "/draft", headers=headers(professor),
                           json={**draft, "offering_id": str(visible_offering)}).status_code == 204
+        assert client.get(student_assignment, headers=student).status_code == 404
         assert client.put(path + "/publish", headers=headers(professor)).status_code == 204
+        visible_assignment = client.get(student_assignment, headers=student).raise_for_status().json()
+        assert visible_assignment["title"] == draft["title"]
+        assert visible_assignment["instructions"] == draft["instructions"]
+        with owner.connect() as connection:
+            saved = connection.execute(text("""
+                SELECT title,published FROM portal.assignments WHERE institution_id=:campus AND id=:id
+            """), {"campus": campus_id, "id": assignment_id}).one()
+            assert saved == (draft["title"], True)
 
         def approve(requester, kind, target):
             request_id = str(uuid4())
