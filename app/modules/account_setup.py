@@ -35,8 +35,8 @@ def digest(secret: str, challenge: UUID, code: str) -> bytes:
     return hmac.digest(secret.encode(), f"password-recovery:{challenge}:{code}".encode(), "sha256")
 
 
-def begin(engine: Engine, request: RecoveryRequest, secret: str, demo: bool, *, staff: bool = False) -> UUID:
-    if not demo and not (os.getenv("PORTAL_RECOVERY_SMTP_HOST") and os.getenv("PORTAL_RECOVERY_FROM")):
+def begin(engine: Engine, request: RecoveryRequest, secret: str, demo: bool, *, staff: bool = False, manual_staging: bool = False) -> UUID:
+    if not demo and not manual_staging and not (os.getenv("PORTAL_RECOVERY_SMTP_HOST") and os.getenv("PORTAL_RECOVERY_FROM")):
         raise HTTPException(503, "Password recovery delivery is not configured")
     challenge = uuid4()
     code = f"{secrets.randbelow(1000000):06d}"
@@ -48,8 +48,9 @@ def begin(engine: Engine, request: RecoveryRequest, secret: str, demo: bool, *, 
         })
     if destination:
         try:
-            if demo:
-                directory = Path(os.getenv("PORTAL_DEMO_RECOVERY_DIRECTORY", ".demo/recovery"))
+            if demo or manual_staging:
+                directory = Path(os.environ["PORTAL_STAGING_RECOVERY_DIRECTORY"] if manual_staging else
+                                 os.getenv("PORTAL_DEMO_RECOVERY_DIRECTORY", ".demo/recovery"))
                 directory.mkdir(mode=0o700, exist_ok=True, parents=True)
                 descriptor = os.open(directory / f"{challenge}.txt", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(descriptor, "w") as output:

@@ -24,3 +24,11 @@ The approved scope is password and authenticator MFA, offline payment verificati
 Run `python -m scripts.check_staff_launch` with the intended deployment environment loaded. Add `--mail RECOVERY`, `--mail STAFF_INVITATION`, `--mail ADMISSIONS`, or `--mail GUARDIAN` for each mail workflow enabled. The check reports missing settings without printing values or connecting to providers or PostgreSQL. A successful check confirms configuration shape only. Verify provider delivery and target staging separately.
 
 For the full production scope, register the institutional OIDC client and account linking policy, authorize a calendar integration, and provision the payment sandbox including webhook signing. Obtain the audit retention period and any approved IP/device collection rules before enabling additional audit collection.
+
+## Mac staging with manual recovery
+
+Use a separate loopback-only process and separate PostgreSQL cluster. Set `PORTAL_ENV=local-staging`, `PORTAL_LIMITED_STAFF_LAUNCH=1`, `PORTAL_DEMO_ENABLED=0` and `PORTAL_STAGING_RECOVERY_DIRECTORY` to a private directory. Bind Uvicorn to `127.0.0.1` with `--no-proxy-headers`. This staging mode writes Staff recovery challenges for verified invitation addresses into private files instead of sending SMTP. The operator verifies the synthetic identity and passes along the code. Never expose this mode through a reverse proxy or use it in a hosted environment.
+
+An authorized user administrator can issue an invitation, hand the ID and one-use code to the synthetic recipient, then activate the account after the recipient claims it.
+
+The Mac verification at port 8012 used two synthetic institutions in `staff_launch_staging`. The backup was restored into a separate `student_portal_test` database in the same isolated cluster, and the full suite ran against the restore.

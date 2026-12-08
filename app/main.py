@@ -1058,9 +1058,16 @@ def create_app(
             return {"must_change_password": account_setup.needs_setup(connection, who.user_id)}
 
     @app.post("/api/v1/staff/auth/recovery", status_code=202)
-    def begin_staff_recovery(body: account_setup.RecoveryRequest, response: Response):
+    def begin_staff_recovery(body: account_setup.RecoveryRequest, request: Request, response: Response):
         response.headers["Cache-Control"] = "no-store"
-        return {"challenge": account_setup.begin(engine, body, secret, demo_enabled, staff=True)}
+        manual_staging = (
+            limited_launch and os.getenv("PORTAL_ENV") == "local-staging"
+            and request.client is not None and request.client.host in {"127.0.0.1", "::1"}
+            and bool(os.getenv("PORTAL_STAGING_RECOVERY_DIRECTORY"))
+        )
+        return {"challenge": account_setup.begin(
+            engine, body, secret, demo_enabled, staff=True, manual_staging=manual_staging,
+        )}
 
     @app.post("/api/v1/staff/auth/recovery/reset", status_code=204)
     def complete_staff_recovery(body: account_setup.RecoveryReset):
