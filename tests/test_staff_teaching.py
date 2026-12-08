@@ -104,6 +104,21 @@ def test_curriculum_attendance_and_course_discussions():
         outside=login("other","professor")
         student=login("CSE001")
         manager=login("manager","management")
+        assessment = "/api/v1/staff/assessments"
+        authored_id = str(uuid4())
+        quiz_path = f"/api/v1/staff/quizzes/{authored_id}"
+        authored = {"offering_id": str(offering), "title": "Scoped authored quiz",
+                    "due_at": "2099-01-01T00:00:00Z", "duration_minutes": 15, "attempt_limit": 1,
+                    "questions": [{"prompt": "Which is FIFO?", "choices": ["Queue", "Stack"], "answer": 1}]}
+        assert client.put(quiz_path, headers=teacher, json=authored).status_code == 204
+        rows = client.get(assessment, headers=teacher).raise_for_status().json()["quizzes"]
+        [draft_quiz] = [row for row in rows if row["id"] == authored_id]
+        assert not draft_quiz["published"] and draft_quiz["questions"] == authored["questions"]
+        assert client.get(assessment, headers=outside).status_code == 403
+        assert authored_id not in {row["id"] for row in client.get("/api/v1/me/quizzes", headers=student).json()}
+        assert client.put(quiz_path + "/publish", headers=outside).status_code == 404
+        assert client.put(quiz_path + "/publish", headers=teacher).status_code == 204
+        assert authored_id in {row["id"] for row in client.get("/api/v1/me/quizzes", headers=student).json()}
         reports_path = "/api/v1/staff/reports"
         course_report = reports_path + "/course-performance"
         selection = {"offering": str(offering)}
