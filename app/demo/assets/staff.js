@@ -2120,6 +2120,11 @@ async function facultyReviewsPanel() {
     card.append(element("h4", review.title + " · " + review.student),
       element("p", review.status + (review.comment ? " · " + review.comment : "")),
       button("Download submission", () => downloadStaffFile(record + "/file", filename)));
+    if (review.score != null) {
+      const score = review.maximum_marks == null ? String(review.score) : review.score + "/" + review.maximum_marks;
+      card.append(element("p", "Score: " + score));
+    }
+    if (review.feedback) card.append(element("p", "Feedback: " + review.feedback));
     if (["Submitted", "Under review"].includes(review.status)) {
       const decisions = ["Under review", "Resubmit"];
       if (review.maximum_marks != null) decisions.splice(1, 0, "Graded");
