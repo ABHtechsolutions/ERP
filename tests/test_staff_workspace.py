@@ -269,6 +269,14 @@ def test_staff_session_has_one_active_tenant_role(tmp_path):
         policy = "/api/v1/staff/management/mentor-policy"
         management_headers = bearer(management)
         analytics = "/api/v1/staff/management/analytics"
+        reporting = "/api/v1/staff/reports"
+        assert client.get(reporting + "/student-academics", headers=management_headers,
+                          params={"student": str(north_peer.student_id)}).raise_for_status().json()["items"] == []
+        with owner.connect() as connection:
+            foreign_program = connection.scalar(text("SELECT program_id FROM portal.students WHERE id=:id"),
+                                                {"id": north_peer.student_id})
+        assert client.get(reporting + "/batch-students", headers=management_headers,
+                          params={"program": str(foreign_program), "semester": 1}).raise_for_status().json()["items"] == []
         assert client.get(analytics, headers=management_headers).json()["summary"]["students_at_risk"] == 0
         assert client.get(analytics + "/risk", headers=management_headers).json()["items"] == []
         with owner.connect() as connection:

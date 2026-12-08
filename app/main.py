@@ -449,7 +449,10 @@ def create_app(
                                         {"student": student_id})
             if profile is None:
                 raise HTTPException(404, "Student is unavailable in your mentor workspace")
-            return profile
+            indicators = connection.execute(text("""
+                SELECT overdue_fee,low_quizzes,low_marks FROM portal.staff_mentor_indicators(:student)
+            """), {"student": student_id}).mappings().one()
+            return {**profile, **indicators}
 
     @app.get("/api/v1/staff/mentor-risk-alerts")
     def mentor_risk_alerts(credentials: Bearer, response: Response):
@@ -1986,20 +1989,26 @@ def create_app(
     @app.get("/api/v1/staff/reports/{report}")
     def staff_report(report: staff_reporting.Report, credentials: Bearer, response: Response,
                      offering: UUID | None = None,
-                     semester: Annotated[int | None, Query(ge=1)] = None,
+                     semester: Annotated[int | None, Query(ge=1, le=32767)] = None,
+                     program: UUID | None = None, student: UUID | None = None,
                      offset: Annotated[int, Query(ge=0)] = 0):
         response.headers["Cache-Control"] = "no-store"
+        filters = {key: value for key, value in dict(offering=offering, semester=semester,
+                                                    program=program, student=student).items() if value is not None}
         with engine.begin() as connection:
             active_staff(connection, credentials, staff_reporting.REPORTS[report].roles)
-            return staff_reporting.page(connection, report, offering, semester, offset)
+            return staff_reporting.page(connection, report, filters, offset)
 
     @app.get("/api/v1/staff/reports/{report}/export")
     def export_staff_report(report: staff_reporting.Report, credentials: Bearer,
                             offering: UUID | None = None,
-                            semester: Annotated[int | None, Query(ge=1)] = None):
+                            semester: Annotated[int | None, Query(ge=1, le=32767)] = None,
+                            program: UUID | None = None, student: UUID | None = None):
+        filters = {key: value for key, value in dict(offering=offering, semester=semester,
+                                                    program=program, student=student).items() if value is not None}
         with engine.begin() as connection:
             active_staff(connection, credentials, staff_reporting.REPORTS[report].roles)
-            return staff_reporting.export(connection, report, offering, semester)
+            return staff_reporting.export(connection, report, filters)
 
     @app.get("/api/v1/staff/management/analytics")
     def management_overview(credentials: Bearer, response: Response):

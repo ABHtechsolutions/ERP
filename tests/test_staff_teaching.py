@@ -48,6 +48,35 @@ def test_curriculum_attendance_and_course_discussions():
             FROM portal.students WHERE institution_id=:campus AND roll_number='CSE001'
         """), {"campus": institution, "id": uuid4(), "counselor": faculty})
 
+        mentor_user = add_staff(connection, institution, "mentor", "Mentor", password, ("mentor",))
+        pupil, student_id = connection.execute(text("""
+            SELECT user_id,id FROM portal.students WHERE institution_id=:campus AND roll_number='CSE002'
+        """), {"campus": institution}).one()
+        scope = {"campus": institution, "mentor": mentor_user, "pupil": pupil, "offering": offering}
+        connection.execute(text("""
+            INSERT INTO portal.staff_mentee_scope(institution_id,user_id,binding_id,student_user_id)
+            SELECT institution_id,user_id,id,:pupil FROM portal.staff_role_bindings
+            WHERE institution_id=:campus AND user_id=:mentor AND role='mentor'
+        """), scope)
+        invoice = connection.scalar(text("""
+            INSERT INTO portal.fee_invoices(institution_id,user_id,reference,description,due_on,amount_paise)
+            VALUES (:campus,:pupil,'REPORT-DUE','Synthetic tuition',current_date-3,40000) RETURNING id
+        """), scope)
+        quiz = connection.scalar(text("""
+            INSERT INTO portal.quizzes(institution_id,offering_id,code,title,due_at,published,duration_minutes,attempt_limit)
+            VALUES (:campus,:offering,'REPORT-QUIZ','Analytics quiz',now()+interval '1 day',true,10,2) RETURNING id
+        """), scope)
+        connection.execute(text("""
+            INSERT INTO portal.quiz_attempts(institution_id,offering_id,quiz_id,user_id,attempt_number,
+                started_at,expires_at,submitted_at,answers,score,maximum_marks)
+            VALUES (:campus,:offering,:quiz,:pupil,1,now()-interval '5 minutes',now()+interval '5 minutes',now(),'{}',2,10)
+        """), {**scope, "quiz": quiz})
+        connection.execute(text("""
+            UPDATE portal.term_result_lines l SET internal_limit=40,external_limit=60,
+                internal_marks=10,external_marks=25,total_marks=35
+            WHERE (l.institution_id,l.user_id,l.offering_id)=(:campus,:pupil,:offering)
+        """), scope)
+
         session_id = connection.scalar(text("""
             INSERT INTO portal.class_sessions(institution_id,offering_id,reference,title,starts_at,ends_at,published)
             VALUES(:campus,:offering,'BULK-TEST','Bulk attendance workshop',
@@ -90,6 +119,55 @@ def test_curriculum_attendance_and_course_discussions():
         assert allocation["faculty"] == "Teacher" and allocation["offering_id"] == str(offering)
         assert client.get(faculty_report, headers=teacher).status_code == 403
         assert "Teacher" in client.get(faculty_report + "/export", headers=manager, params=selection).raise_for_status().text
+        batches = reports_path + "/student-batches"
+        [batch] = client.get(batches, headers=manager).raise_for_status().json()["items"]
+        assert batch["students"] == 2 and batch["semester"] == 4
+        batch_roster = reports_path + "/batch-students"
+        assert client.get(batch_roster, headers=manager).status_code == 422
+        group = {"program": batch["program_id"], "semester": batch["semester"]}
+        pupils = client.get(batch_roster, headers=manager, params=group).raise_for_status().json()["items"]
+        assert {row["roll_number"] for row in pupils} == {"CSE001", "CSE002"}
+        assert client.get(batch_roster, headers=teacher, params=group).status_code == 403
+        student_history = reports_path + "/student-academics"
+        [detail] = client.get(student_history, headers=manager,
+                              params={"student": str(student_id)}).raise_for_status().json()["items"]
+        assert detail["marks_percent"] == 35 and detail["quiz_percent"] == 20
+        course_roster = reports_path + "/course-students"
+        assert not client.get(course_roster, headers=outside, params=selection).raise_for_status().json()["items"]
+        assert len(client.get(course_roster, headers=teacher, params=selection).raise_for_status().json()["items"]) == 2
+        assert client.get(course_roster, headers=teacher, params={**selection, "student": str(student_id)}).status_code == 422
+
+        mentor = login("mentor", "mentor")
+        alerts = reports_path + "/mentor-alerts"
+        [alert] = client.get(alerts, headers=mentor).raise_for_status().json()["items"]
+        assert alert["student_id"] == str(student_id)
+        assert alert["overdue_fee"] and alert["low_quizzes"] == 1 and alert["low_marks"] == 1
+        assert "40000" not in client.get(alerts + "/export", headers=mentor).raise_for_status().text
+        assert client.get(alerts, headers=teacher).status_code == 403
+        assert client.get(course_roster, headers=mentor, params=selection).status_code == 403
+        profile = client.get(f"/api/v1/staff/mentees/{student_id}/academic-profile",
+                             headers=mentor).raise_for_status().json()
+        assert profile["overdue_fee"] and profile["low_marks"] == 1
+        mentee_history = reports_path + "/mentee-course-history"
+        [mentee_detail] = client.get(mentee_history, headers=mentor,
+                                     params={"student": str(student_id)}).raise_for_status().json()["items"]
+        assert mentee_detail == detail
+        other_student = next(row["student_id"] for row in pupils if row["student_id"] != str(student_id))
+        assert client.get(mentee_history, headers=mentor, params={"student": other_student}).json()["items"] == []
+
+        with owner.begin() as connection:
+            connection.execute(text("""
+                INSERT INTO portal.quiz_attempts(institution_id,offering_id,quiz_id,user_id,attempt_number,
+                    started_at,expires_at,submitted_at,answers,score,maximum_marks)
+                VALUES (:campus,:offering,:quiz,:pupil,2,now()-interval '2 minutes',now()+interval '8 minutes',now(),'{}',8,10)
+            """), {**scope, "quiz": quiz})
+            connection.execute(text("""
+                INSERT INTO portal.fee_payments(institution_id,id,invoice_id,user_id,amount_paise,method,mode,status,
+                    verified_at)
+                VALUES (:campus,gen_random_uuid(),:invoice,:pupil,40000,'upi','sandbox','settled',now())
+            """), {**scope, "invoice": invoice})
+        [alert] = client.get(alerts, headers=mentor).raise_for_status().json()["items"]
+        assert not alert["overdue_fee"] and alert["low_quizzes"] == 0 and alert["low_marks"] == 1
         notices = "/api/v1/staff/targeted-notices"
         valid = {"id":"00000000-0000-4000-8000-000000000001","audience_code":"course","scope_id":str(offering),
                  "subject":"Synthetic batch notice","message":"Class update"}
@@ -167,15 +245,15 @@ def test_curriculum_attendance_and_course_discussions():
         assert client.put(bulk, headers=teacher, json={"marks": marks}).status_code == 204
         history = "/api/v1/me/attendance/history"
         assert client.get(history, headers=student, params={"session_id": session_id}).json() == []
-        assert client.get(course_report, headers=teacher, params=selection).json()["items"] == [course]
+        assert client.get(course_report, headers=teacher, params=selection).json()["items"][0]["attendance_percent"] == 50
         assert client.put(publish, headers=teacher).status_code == 204
         assert client.get(course_report, headers=teacher, params=selection).json()["items"][0]["attendance_percent"] > 50
         audit_query = {"q": "reporting export"}
         events = client.get("/api/v1/staff/audit", headers=manager, params=audit_query).raise_for_status().json()
-        assert [event["after_state"] for event in events] == ["faculty-allocations"]
+        assert {event["after_state"] for event in events} == {"faculty-allocations", "mentor-alerts"}
         assert client.get("/api/v1/staff/audit", headers=teacher, params=audit_query).status_code == 403
         summary = client.get("/api/v1/staff/audit-summary.csv", headers=manager, params=audit_query).raise_for_status()
-        assert len(list(csv.reader(StringIO(summary.text)))) == 2
+        assert len(list(csv.reader(StringIO(summary.text)))) == 3
         assert client.put(bulk, headers=teacher, json={"marks": marks}).status_code == 409
         assert client.get(history, headers=student, params={"session_id": session_id}).json()[0]["status"] == "present"
         course=f"/api/v1/me/courses/{offering}"

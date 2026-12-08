@@ -143,6 +143,7 @@ function render(data) {
     }
     if (role === "management") {
       addTool("Management analytics", "Campus metrics, breakdowns, and CSV reports", managementAnalyticsPanel);
+      addTool("Student batches", "Open program and semester rosters and student course history", () => staffReport("student-batches"));
       addTool("Faculty allocations", "Review teaching assignments by offering", () => staffReport("faculty-allocations"));
       addTool("Operations queues", "See open work across campus teams", managementWork);
       addTool("Guardian authorizations", "Register or revoke approved contact", guardianAuthorizations);
@@ -477,7 +478,8 @@ async function auditPanel(query = "", offset = 0) {
 
 async function mentorRiskPanel() {
   const alerts = await api("/mentor-risk-alerts");
-  panel.replaceChildren(element("h3", "Mentee risk alerts"));
+  panel.replaceChildren(element("h3", "Mentee risk alerts"),
+    button("Fee, quiz and marks alerts", () => staffReport("mentor-alerts")));
   if (!alerts.length) panel.append(element("p", "No current risk alerts."));
   for (const student of alerts) {
     const card = element("article");
@@ -1827,7 +1829,7 @@ async function staffReport(report, filters = {}, offset = 0) {
   const view = await api(path + "?" + new URLSearchParams({...filters, offset}));
   panel.replaceChildren(element("h3", view.title),
     button("Export CSV", () => downloadStaffFile(path + "/export?" + new URLSearchParams(filters), report + ".csv")));
-  if (report === "mentee-progress") {
+  if (["mentee-progress", "mentor-alerts"].includes(report)) {
     const form = element("form");
     const label = element("label", "Semester");
     const semester = element("input");
@@ -1845,7 +1847,27 @@ async function staffReport(report, filters = {}, offset = 0) {
     });
     panel.append(form);
   }
-  if (filters.offering) panel.append(button("All offerings", () => staffReport(report)));
+  const drilldowns = {
+    "faculty-allocations": ["View offering", item => staffReport("course-performance", {offering: item.offering_id})],
+    "course-performance": ["View students", item => staffReport("course-students", {offering: item.offering_id})],
+    "student-batches": ["View batch", item => staffReport("batch-students", {program: item.program_id, semester: item.semester})],
+    "batch-students": ["View course history", item => staffReport("student-academics", {student: item.student_id})],
+    "mentor-alerts": ["Student 360", item => mentorProfile(item)],
+    "mentee-progress": ["Student 360", item => mentorProfile(item)],
+  };
+  const drilldown = drilldowns[report];
+  if (report === "course-students") {
+    panel.append(button("Back to offering", () => staffReport("course-performance", {offering: filters.offering})));
+  }
+  if (["student-academics", "batch-students"].includes(report)) {
+    panel.append(button("All student batches", () => staffReport("student-batches")));
+  }
+  if (report === "course-performance" && filters.offering) {
+    panel.append(button("All offerings", () => staffReport(report)));
+  }
+  if (["mentee-progress", "mentor-alerts"].includes(report)) {
+    panel.append(element("p", "Scores below 40% are flagged for review. Quiz alerts use the best submitted attempt."));
+  }
   if (!view.items.length) {
     panel.append(element("p", "No records in this report."));
     return;
@@ -1859,8 +1881,8 @@ async function staffReport(report, filters = {}, offset = 0) {
     heading.scope = "col";
     header.append(heading);
   }
-  if (report === "faculty-allocations") {
-    const heading = element("th", "Performance");
+  if (drilldown) {
+    const heading = element("th", "Details");
     heading.scope = "col";
     header.append(heading);
   }
@@ -1871,8 +1893,7 @@ async function staffReport(report, filters = {}, offset = 0) {
       const value = item[key];
       row.insertCell().textContent = typeof value === "boolean" ? (value ? "Yes" : "No") : value ?? "—";
     }
-    if (report === "faculty-allocations") row.insertCell().append(button("View offering",
-      () => staffReport("course-performance", {offering: item.offering_id})));
+    if (drilldown) row.insertCell().append(button(drilldown[0], () => drilldown[1](item)));
   }
   wrapper.append(table);
   panel.append(wrapper, element("p", (offset + 1) + "–" + (offset + view.items.length) + " of " + view.total));
@@ -1901,12 +1922,13 @@ async function managementReport(topic, group = null, selectedLabel = null, offse
     return;
   }
   if (topic === "activity") panel.append(monthlyActivityChart(view.items));
+  const batchBreakdown = topic === "students" && group !== null;
   const wrapper = element("div");
   wrapper.className = "analytics-table";
   const table = element("table");
   const head = table.createTHead().insertRow();
   for (const label of [view.grouping, ...view.fields.map(field => field.label.replace(" (paise)", "")),
-    ...(view.drilldown ? ["Breakdown"] : [])]) {
+    ...(view.drilldown || batchBreakdown ? ["Breakdown"] : [])]) {
     const heading = element("th", label);
     heading.scope = "col";
     head.append(heading);
@@ -1925,6 +1947,9 @@ async function managementReport(topic, group = null, selectedLabel = null, offse
     if (view.drilldown) {
       row.insertCell().append(button("By " + view.drilldown.toLowerCase(),
         () => managementReport(topic, item.group_key, label)));
+    } else if (batchBreakdown) {
+      row.insertCell().append(button("View batch", () => staffReport("batch-students",
+        {program: group, semester: item.group_key})));
     }
   }
   wrapper.append(table);
@@ -1967,11 +1992,15 @@ async function mentorProfile(student) {
   const data = await api("/mentees/" + student.student_id + "/academic-profile");
   panel.replaceChildren(element("h3", data.name),
     element("p", data.roll_number + " · " + data.program + " · Semester " + data.semester),
-    button("Back to mentees", menteesPanel), button("Private follow-ups", () => mentorCases(student)));
+    button("Back to mentees", menteesPanel), button("Private follow-ups", () => mentorCases(student)),
+    button("Course performance", () => staffReport("mentee-course-history", {student: student.student_id})));
   const summary = element("article");
   summary.append(element("h4", "Academic overview"),
     element("p", data.attendance_percent == null ? "No published attendance." : "Attendance: " + data.attendance_percent + "%"),
     element("p", "Overdue assignments without a submission: " + data.overdue_assignments));
+  summary.append(element("p", data.overdue_fee ? "Overdue fees" : "No overdue fees"),
+    element("p", "Quizzes below 40%: " + data.low_quizzes),
+    element("p", "Published course marks below 40%: " + data.low_marks));
   if (data.attendance_risk) summary.append(element("p", "Attendance is below the institutional threshold."));
   if (data.assignment_risk) summary.append(element("p", "Overdue work meets the configured alert threshold."));
   if (data.latest_result) {
