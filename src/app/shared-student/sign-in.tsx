@@ -12,16 +12,16 @@ const field = "block w-full rounded-[14px] bg-[#f6f6f7] px-4 py-3.5 text-[15px] 
 
 export function SignIn({ error, unavailable }: { error?: string; unavailable: boolean }) {
   return (
-    <main className="grid min-h-dvh place-items-center bg-[#222222] p-4 sm:p-8">
-      <div className="grid w-full max-w-[1040px] overflow-hidden rounded-[32px] bg-white p-2 md:grid-cols-[1.05fr_1fr]">
-        <section className="relative hidden min-h-[560px] flex-col justify-between overflow-hidden rounded-[24px] p-8 text-white md:flex"
+    <main className="min-h-dvh bg-white">
+      <div className="grid min-h-dvh w-full md:grid-cols-[1.05fr_1fr]">
+        <section className="relative hidden flex-col justify-between overflow-hidden p-12 text-white md:flex"
           style={{ background: "radial-gradient(60% 45% at 30% 22%, #a9d3ff 0%, rgba(169,211,255,0) 70%), linear-gradient(160deg, #2b44b8 0%, #3f8cf0 38%, #4cc3ff 62%, #3b82f6 82%, #1e2a8f 100%)" }}>
           <div className="flex items-center gap-2 text-lg font-semibold"><GraduationCap size={26} strokeWidth={1.6} /> Student Portal</div>
           <div>
             <span className="inline-block rounded-full bg-white/25 px-4 py-2 text-sm font-medium backdrop-blur">Your college, in one place</span>
-            <h2 className="mt-5 text-[44px] font-medium leading-[1.05] tracking-tight">Welcome back</h2>
+            <h2 className="mt-5 text-[56px] font-medium leading-[1.05] tracking-tight">Welcome back</h2>
             <p className="mt-3 max-w-xs text-white/90">Sign in to pick up where you left off.</p>
-            <ol className="mt-8 grid grid-cols-3 gap-3">
+            <ol className="mt-10 grid max-w-xl grid-cols-3 gap-4">
               {steps.map(([title, text], i) => (
                 <li key={title} className={"flex min-h-32 flex-col justify-between rounded-[18px] p-3 text-sm " +
                   (i === 0 ? "bg-white text-[#111827]" : "bg-white/20 text-white/90 backdrop-blur")}>
@@ -34,7 +34,7 @@ export function SignIn({ error, unavailable }: { error?: string; unavailable: bo
           </div>
         </section>
 
-        <section className="flex flex-col justify-center px-6 py-10 text-[#111827] sm:px-12">
+        <section className="flex flex-col justify-center px-6 py-10 text-[#111827] sm:px-16">
           <div className="mx-auto w-full max-w-sm">
             <h1 className="text-center text-3xl font-medium tracking-tight">Sign in</h1>
             {unavailable && <p role="alert" className="mt-5 rounded-[14px] bg-[#fef3f2] p-3 text-sm text-[#b42318]">The service is unavailable right now. Try again in a few minutes.</p>}
