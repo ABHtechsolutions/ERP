@@ -292,3 +292,78 @@ def test_staff_password_change_revokes_existing_sessions():
         assert login(original).status_code == 401
         assert login(replacement).status_code == 200
     owner.dispose()
+
+
+def test_staff_smtp_delivery_without_real_recipients(monkeypatch, caplog):
+    from app.core import portal_mail
+
+    owner = create_engine(os.environ["PORTAL_TEST_OWNER_URL"])
+    assert owner.url.database == "student_portal_test"
+    password = secrets.token_urlsafe(24)
+    campus, _, _, _ = seed(owner, "smtp-" + secrets.token_hex(4), password)
+    with owner.begin() as connection:
+        add_staff(connection, campus.institution_id, "administrator", "Synthetic Administrator", password, ("user_admin",))
+    owner.dispose()
+    for channel in ("RECOVERY", "STAFF_INVITATION"):
+        monkeypatch.setenv(f"PORTAL_{channel}_SMTP_HOST", "capture.example.test")
+        monkeypatch.setenv(f"PORTAL_{channel}_FROM", "portal@example.test")
+    monkeypatch.setenv("PORTAL_STAFF_INVITATION_SETUP_URL", "https://portal.example.test/setup")
+
+    deliveries = []
+    refuse = False
+
+    class CaptureSmtp:
+        def __init__(self, host, port, *, timeout, context):
+            assert (host, port, timeout) == ("capture.example.test", 465, 5)
+            assert context.check_hostname
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exception):
+            return False
+
+        def send_message(self, message):
+            deliveries.append(message)
+            return {"candidate@example.test": (550, b"synthetic rejection")} if refuse else {}
+
+    monkeypatch.setattr(portal_mail.smtplib, "SMTP_SSL", CaptureSmtp)
+    app = create_app(os.environ["PORTAL_TEST_RUNTIME_URL"], secrets.token_urlsafe(48), demo_enabled=False)
+    with TestClient(app) as client:
+        login = client.post("/api/v1/staff/auth/login", json={
+            "institution": campus.institution, "identifier": "administrator", "password": password,
+        }).raise_for_status().json()
+        headers = {"Authorization": "Bearer " + login["access_token"]}
+        roles = client.get("/api/v1/staff/workspace", headers=headers).raise_for_status().json()["roles"]
+        role = client.put("/api/v1/staff/workspace/role", headers=headers,
+                          json={"binding_id": roles[0]["id"]}).raise_for_status().json()
+        headers = {"Authorization": "Bearer " + role["access_token"]}
+        invitation = {"id": str(uuid4()), "full_name": "Synthetic Candidate", "email": "candidate@example.test",
+                      "staff_identifier": "smtp-candidate", "role": "assistant_professor"}
+        endpoint = "/api/v1/staff/invitations"
+        grant = client.put(endpoint, headers=headers, json=invitation).raise_for_status().json()
+        assert grant["emailed"] and str(deliveries[0]["To"]) == invitation["email"]
+        assert grant["token"] in deliveries[0].get_content()
+        claim = f"/api/v1/staff-invitations/{invitation['id']}/claim"
+        assert client.post(claim, json={"token": grant["token"], "password": password}).status_code == 204
+        accounts = client.get("/api/v1/staff/accounts", headers=headers).raise_for_status().json()
+        candidate = next(item for item in accounts if item["invitation_id"] == invitation["id"])
+        status = f"/api/v1/staff/accounts/{candidate['user_id']}/status"
+        assert client.put(status, headers=headers, json={"enabled": True}).status_code == 204
+        recover = "/api/v1/staff/auth/recovery"
+        payload = {"institution": campus.institution, "identifier": invitation["email"]}
+        assert client.post(recover, json={**payload, "identifier": "unknown@example.test"}).status_code == 202
+        assert len(deliveries) == 1
+        recovery = client.post(recover, json=payload).raise_for_status().json()
+        code = deliveries[-1].get_content().split()[4].rstrip(".")
+        assert len(code) == 6 and code.isdecimal()
+        assert client.post(recover + "/reset", json={
+            **recovery, "code": code, "password": secrets.token_urlsafe(24),
+        }).status_code == 204
+        refuse = True
+        failed = client.put(endpoint, headers=headers, json={
+            **invitation, "id": str(uuid4()), "email": "other@example.test", "staff_identifier": "other-candidate",
+        }).raise_for_status().json()
+        assert not failed["emailed"]
+        assert "Portal SMTP delivery refused for STAFF_INVITATION" in caplog.text
+        assert "candidate@example.test" not in caplog.text and failed["token"] not in caplog.text

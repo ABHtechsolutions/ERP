@@ -23,6 +23,8 @@ The approved scope is password and authenticator MFA, offline payment verificati
 
 Run `python -m scripts.check_staff_launch` with the intended deployment environment loaded. Add `--mail RECOVERY`, `--mail STAFF_INVITATION`, `--mail ADMISSIONS`, or `--mail GUARDIAN` for each mail workflow enabled. The check reports missing settings without printing values or connecting to providers or PostgreSQL. A successful check confirms configuration shape only. Verify provider delivery and target staging separately.
 
+The invitation, recovery, admissions and guardian senders use the same implicit-TLS SMTP configuration checks as the preflight. Configure each enabled channel with its SMTP hostname, port, verified sender mailbox and paired authentication settings if the provider requires them. Invitations also need the public HTTPS account setup URL. A refused recipient is reported as a delivery failure. Delivery warnings identify the workflow without printing recipients, codes, or connection secrets. Synthetic API tests exercise invitation and recovery through a capture transport. Confirm receipt in a test mailbox under the institution's verified sender domain before launch.
+
 For the full production scope, register the institutional OIDC client and account linking policy, authorize a calendar integration, and provision the payment sandbox including webhook signing. Obtain the audit retention period and any approved IP/device collection rules before enabling additional audit collection.
 
 ## Mac staging with manual recovery

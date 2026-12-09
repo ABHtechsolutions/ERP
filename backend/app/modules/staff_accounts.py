@@ -2,17 +2,14 @@
 
 import os
 import secrets
-import smtplib
-import ssl
-from email.message import EmailMessage
 from pathlib import Path
-from urllib.parse import urlsplit
 from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, StringConstraints, field_validator
 from sqlalchemy import Connection, text
 
+from app.core import portal_mail
 from app.modules import admissions, auth, staff_workflows
 
 OperationalRole = Literal[
@@ -92,25 +89,13 @@ def deliver_invitation(grant: StaffInvitationGrant, destination: str, demo: bool
                 message.write(f"To: {destination}\nSubject: {subject}\n\n{details}\n")
             return True
 
-        host = os.getenv("PORTAL_STAFF_INVITATION_SMTP_HOST")
-        sender = os.getenv("PORTAL_STAFF_INVITATION_FROM")
         setup_url = os.getenv("PORTAL_STAFF_INVITATION_SETUP_URL", "")
-        parsed = urlsplit(setup_url)
-        if not host or not sender or parsed.scheme != "https" or not parsed.hostname:
+        if not portal_mail.valid_https_url(setup_url):
             return False
-        if any(char in destination for char in ",;<>"):
-            return False
-        message = EmailMessage()
-        message["From"] = sender
-        message["To"] = destination
-        message["Subject"] = subject
-        message.set_content(f"Open {setup_url} to set up your account.\n\n{details}\n")
-        port = int(os.getenv("PORTAL_STAFF_INVITATION_SMTP_PORT", "465"))
-        with smtplib.SMTP_SSL(host, port, timeout=5, context=ssl.create_default_context()) as server:
-            if username := os.getenv("PORTAL_STAFF_INVITATION_SMTP_USER"):
-                server.login(username, os.environ["PORTAL_STAFF_INVITATION_SMTP_PASSWORD"])
-            server.send_message(message)
-        return True
+        return portal_mail.deliver(
+            "STAFF_INVITATION", portal_mail.configured("STAFF_INVITATION"), destination, subject,
+            f"Open {setup_url} to set up your account.\n\n{details}",
+        )
     except (OSError, ValueError, KeyError):
         return False
 
