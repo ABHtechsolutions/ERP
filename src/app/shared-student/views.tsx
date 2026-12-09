@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { button, Card, Notice } from "@/components/ui";
 import { backendRequest, recordId, sessionPath } from "./backend";
-import { completeLesson, createLeave, createSupport, readNotifications, requestDocument, requestRevaluation, startQuiz, submitAssignment, submitQuiz, updateProfile, uploadFeeProof, updateSupport } from "./actions";
+import { completeLesson, createLeave, createSupport, readNotifications, requestDocument, requestRevaluation, startQuiz, submitTeachingRating, submitAssignment, submitQuiz, updateProfile, uploadFeeProof, updateSupport } from "./actions";
 
 import { AlumniView, ChatView, LibraryView, PlacementsView } from "./campus";
 
@@ -11,7 +11,7 @@ export const views = {
   attendance: "Attendance", timetable: "Timetable", exams: "Exams", results: "Results",
   fees: "Fees", logistics: "Hostel and transport", leave: "Leave requests", support: "Support",
   notifications: "Notifications", notices: "Notices", documents: "Documents", profile: "Profile",
-  library: "Library", placements: "Placements", alumni: "Alumni", chat: "Chat",
+  feedback: "Teaching feedback", library: "Library", placements: "Placements", alumni: "Alumni", chat: "Chat",
 } as const;
 export type View = keyof typeof views;
 type Datum = Record<string, unknown>;
@@ -62,6 +62,22 @@ export async function StudentView({ view, id, lessonId, token, query }: { view: 
   const selected = recordId(id);
   try {
     switch (view) {
+      case "feedback":
+        return <>
+          <p className="mb-4">Management sees course averages after at least five students respond. Individual ratings stay private.</p>
+          <Rows rows={list(await get("/teaching-feedback"))} render={row => <>
+            <h2 className="font-semibold">{text(row.course)}</h2>
+            <p>{text(row.term)}</p>
+            {row.submitted ? <p>Rating submitted</p> :
+              <form className="mt-2 flex gap-2" action={submitTeachingRating.bind(null, text(row.offering_id))}>
+                <label>Teaching rating <select name="rating" defaultValue="" required>
+                  <option value="" disabled>Select a rating</option>
+                  {[1, 2, 3, 4, 5].map(rating => <option key={rating} value={rating}>{rating} / 5</option>)}
+                </select></label>
+                <button className={button.secondary}>Submit rating</button>
+              </form>}
+          </>} />
+        </>;
       case "library":
         return <LibraryView query={query} data={await get("/library?" + new URLSearchParams({ q: query })) as Parameters<typeof LibraryView>[0]["data"]} />;
       case "placements":

@@ -149,6 +149,7 @@ function render(data) {
       addTool("Management analytics", "Campus metrics, breakdowns, and CSV reports", managementAnalyticsPanel);
       addTool("Student batches", "Open program and semester rosters and student course history", () => staffReport("student-batches"));
       addTool("Faculty allocations", "Review teaching assignments by offering", () => staffReport("faculty-allocations"));
+      addTool("Teaching feedback", "Review aggregate course ratings", teachingFeedbackPanel);
       addTool("Staff action permissions", "Request or review institution restrictions", staffActionPolicyPanel);
       addTool("Operations queues", "See open work across campus teams", managementWork);
       addTool("Guardian authorizations", "Register or revoke approved contact", guardianAuthorizations);
@@ -2598,6 +2599,20 @@ async function staffTasksPanel(role) {
       await api(path + "/" + task.id + "/complete", "PUT");
       await staffTasksPanel(role);
     }));
+    panel.append(card);
+  }
+}
+
+async function teachingFeedbackPanel() {
+  const courses = await api("/teaching-feedback");
+  panel.replaceChildren(element("h3", "Teaching feedback"),
+    element("p", "Course ratings appear after at least five students respond."));
+  if (!courses.length) panel.append(element("p", "No published course offerings."));
+  for (const course of courses) {
+    const card = element("article");
+    card.append(element("h4", course.course), element("p", course.term),
+      element("p", course.responses === null ? "Fewer than five responses"
+        : Number(course.mean_rating).toFixed(2) + " / 5 from " + course.responses + " responses"));
     panel.append(card);
   }
 }

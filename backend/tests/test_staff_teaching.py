@@ -362,6 +362,45 @@ def test_curriculum_attendance_and_course_discussions():
         thread=client.get("/api/v1/me/support/"+ticket,headers=student).raise_for_status().json()
         assert thread["status"]=="in_progress"
         assert [entry["action"] for entry in thread["messages"]]==["reply","resolved","reopened"]
+        feedback = "/api/v1/me/teaching-feedback"
+        report_path = "/api/v1/staff/teaching-feedback"
+        choices = client.get(feedback, headers=student).raise_for_status().json()
+        assert any(row["offering_id"] == str(offering) and not row["submitted"] for row in choices)
+        assert client.put(feedback + "/" + str(uuid4()), headers=student, json={"rating": 4}).status_code == 404
+        vote = feedback + "/" + str(offering)
+        assert client.put(vote, headers=student, json={"rating": 6}).status_code == 422
+        assert client.put(vote, headers=student, json={"rating": 4}).status_code == 204
+        assert client.put(vote, headers=student, json={"rating": 4}).status_code == 204
+        assert client.put(vote, headers=student, json={"rating": 3}).status_code == 409
+        assert client.get(report_path, headers=teacher).status_code == 403
+        def offering_feedback():
+            return next(row for row in client.get(report_path, headers=manager).raise_for_status().json()
+                        if row["offering_id"] == str(offering))
+        assert offering_feedback()["responses"] is None
+        assert offering_feedback()["mean_rating"] is None
+
+        with owner.begin() as connection:
+            program_id = connection.scalar(text(
+                "SELECT program_id FROM portal.students WHERE (institution_id,user_id)=(:campus,:learner)"
+            ), {"campus": institution, "learner": pupil})
+            for index in range(4):
+                learner = connection.scalar(text(
+                    "INSERT INTO portal.users(password_hash) SELECT password_hash FROM portal.users WHERE id=:source RETURNING id"
+                ), {"source": pupil})
+                params = {"campus": institution, "learner": learner, "program": program_id,
+                          "roll": f"FEEDBACK-{index}", "offering": offering}
+                connection.execute(text("INSERT INTO portal.memberships(institution_id,user_id) VALUES(:campus,:learner)"), params)
+                connection.execute(text("""
+                    INSERT INTO portal.students(institution_id,user_id,program_id,roll_number,full_name,semester)
+                    VALUES(:campus,:learner,:program,:roll,'Synthetic feedback respondent',1)
+                """), params)
+                connection.execute(text("""
+                    INSERT INTO portal.teaching_feedback VALUES(:campus,:offering,:learner,5)
+                """), params)
+        aggregate = offering_feedback()
+        assert aggregate["responses"] == 5 and float(aggregate["mean_rating"]) == 4.8
+        assert set(aggregate) == {"offering_id", "course", "term", "responses", "mean_rating"}
+
         tasks = "/api/v1/staff/tasks"
         assignees = client.get(tasks + "/assignees", headers=manager).raise_for_status().json()
         assert str(faculty) in {row["id"] for row in assignees}

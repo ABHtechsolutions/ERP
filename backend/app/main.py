@@ -807,6 +807,27 @@ def create_app(
             active_staff(connection, credentials, ("academic_coordinator",))
             admissions.set_offering(connection, program_id, offering_id, body.enabled)
 
+    @app.get("/api/v1/staff/teaching-feedback")
+    def management_teaching_feedback(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.management_teaching_feedback()")
+
+    @app.get("/api/v1/me/teaching-feedback")
+    def student_teaching_feedback(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return staff_operations.rows(connection, "SELECT * FROM portal.student_teaching_feedback()")
+
+    @app.put("/api/v1/me/teaching-feedback/{offering_id}", status_code=204)
+    def submit_teaching_feedback(offering_id: UUID, body: staff_workflows.TeachingRating, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            staff_operations.run(connection, "SELECT portal.submit_teaching_feedback(:id,:rating)",
+                                 {"id": offering_id, "rating": body.rating})
+
     @app.get("/api/v1/staff/tasks")
     def staff_tasks(credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"

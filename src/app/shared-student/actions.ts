@@ -186,3 +186,12 @@ export async function sendStudentMessage(id: string, messageId: string, form: Fo
   if (!recordId(id) || !recordId(messageId)) redirect(sessionPath + "?view=chat&update=invalid");
   await studentWrite("/chat/" + id, "POST", { id: messageId, body: field(form, "body") }, "chat", id);
 }
+
+
+export async function submitTeachingRating(id: string, form: FormData) {
+  const rating = Number(field(form, "rating"));
+  if (!recordId(id) || !Number.isInteger(rating) || rating < 1 || rating > 5) {
+    redirect(sessionPath + "?view=feedback&update=invalid");
+  }
+  await studentWrite("/teaching-feedback/" + id, "PUT", { rating }, "feedback");
+}

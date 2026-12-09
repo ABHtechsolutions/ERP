@@ -211,3 +211,7 @@ class StaffTask(BaseModel):
     subject: Title
     body: Reason
     deadline: date | None = None
+
+
+class TeachingRating(BaseModel):
+    rating: Annotated[int, Field(strict=True, ge=1, le=5)]
