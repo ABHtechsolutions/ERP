@@ -807,6 +807,33 @@ def create_app(
             active_staff(connection, credentials, ("academic_coordinator",))
             admissions.set_offering(connection, program_id, offering_id, body.enabled)
 
+    @app.get("/api/v1/staff/tasks")
+    def staff_tasks(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials)
+            return staff_operations.rows(connection, "SELECT * FROM portal.staff_tasks()")
+
+    @app.get("/api/v1/staff/tasks/assignees")
+    def staff_task_assignees(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.staff_task_assignees()")
+
+    @app.post("/api/v1/staff/tasks", status_code=204)
+    def assign_staff_task(body: staff_workflows.StaffTask, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            staff_operations.run(connection, "SELECT portal.assign_staff_task(:id,:recipient,:subject,:body,:deadline)",
+                                 body.model_dump())
+
+    @app.put("/api/v1/staff/tasks/{task_id}/complete", status_code=204)
+    def complete_staff_task(task_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials)
+            staff_operations.run(connection, "SELECT portal.complete_staff_task(:id)", {"id": task_id})
+
     @app.get("/api/v1/staff/action-policy")
     def staff_action_settings(credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"

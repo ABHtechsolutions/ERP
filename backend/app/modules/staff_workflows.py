@@ -2,7 +2,7 @@
 
 from base64 import b64decode
 from binascii import Error as Base64Error
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -203,3 +203,11 @@ def resolve_case(connection: Connection, case: UUID) -> None:
 def require_support_ticket(connection: Connection, ticket: UUID, *, lock: bool = False) -> None:
     if not connection.scalar(text("SELECT portal.staff_support_ticket(:id,:lock)"), {"id": ticket, "lock": lock}):
         raise HTTPException(404, "Ticket not found")
+
+
+class StaffTask(BaseModel):
+    id: UUID
+    recipient: UUID
+    subject: Title
+    body: Reason
+    deadline: date | None = None

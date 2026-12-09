@@ -128,6 +128,7 @@ function render(data) {
       addTool("Authenticator", "Set up or replace your authentication device", staffMfaPanel);
     }
     addTool("Change password", "Update your Staff sign-in password", staffPasswordPanel);
+    addTool("Staff tasks", "View assigned work", () => staffTasksPanel(role));
     addTool("Approvals", "Submit and review requests", approvalPanel);
     addTool("Notifications", "Read updates and decisions", inboxPanel);
     if (["mentor", "professor", "assistant_professor"].includes(role)) {
@@ -2567,4 +2568,36 @@ async function staffChatThread(id) {
     await api("/student-chat/" + id, "POST", {id: operation, body});
     await staffChatThread(id);
   }));
+}
+
+async function staffTasksPanel(role) {
+  const path = "/tasks";
+  const tasks = await api(path);
+  panel.replaceChildren(element("h3", "Staff tasks"));
+  if (role === "management") {
+    const assignees = await api(path + "/assignees");
+    if (assignees.length) {
+      const id = crypto.randomUUID();
+      panel.append(form("Assign task", [
+        choices("Staff member", "recipient", assignees.map(person => [person.id, person.name])),
+        field("Title", "subject"), field("Details", "body", "textarea"),
+        fillField("Due date", "deadline", "", "date", false),
+      ], async data => {
+        await api(path, "POST", {...data, id, deadline: data.deadline || null});
+        await staffTasksPanel(role);
+      }));
+    }
+  }
+  if (!tasks.length) panel.append(element("p", "No staff tasks."));
+  for (const task of tasks) {
+    const card = element("article");
+    card.append(element("h4", task.title), element("p", task.details),
+      element("p", task.assignee + (task.due_on ? " · Due " + task.due_on : "")),
+      element("p", task.completed_at ? "Completed" : "Open"));
+    if (task.can_complete && !task.completed_at) card.append(button("Mark complete", async () => {
+      await api(path + "/" + task.id + "/complete", "PUT");
+      await staffTasksPanel(role);
+    }));
+    panel.append(card);
+  }
 }

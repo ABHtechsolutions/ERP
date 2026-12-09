@@ -362,6 +362,22 @@ def test_curriculum_attendance_and_course_discussions():
         thread=client.get("/api/v1/me/support/"+ticket,headers=student).raise_for_status().json()
         assert thread["status"]=="in_progress"
         assert [entry["action"] for entry in thread["messages"]]==["reply","resolved","reopened"]
+        tasks = "/api/v1/staff/tasks"
+        assignees = client.get(tasks + "/assignees", headers=manager).raise_for_status().json()
+        assert str(faculty) in {row["id"] for row in assignees}
+        task = {"id": str(uuid4()), "recipient": str(faculty), "subject": "Review coursework",
+                "body": "Review the synthetic course report", "deadline": "2030-01-10"}
+        assert client.post(tasks, headers=teacher, json=task).status_code == 403
+        assert client.post(tasks, headers=manager, json=task).status_code == 204
+        assert client.post(tasks, headers=manager, json=task).status_code == 204
+        assert client.post(tasks, headers=manager, json={**task, "subject": "Changed"}).status_code == 409
+        assert client.get(tasks, headers=head).json() == []
+        complete = tasks + "/" + task["id"] + "/complete"
+        assert client.put(complete, headers=manager).status_code == 404
+        assert client.put(complete, headers=teacher).status_code == 204
+        assert client.put(complete, headers=teacher).status_code == 204
+        [finished] = client.get(tasks, headers=manager).raise_for_status().json()
+        assert finished["completed_at"] and finished["due_on"] == task["deadline"]
         work="/api/v1/staff/management/work"
         request_id=str(uuid4())
         assert client.post("/api/v1/staff/approvals",headers=teacher,json={
