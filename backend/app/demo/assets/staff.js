@@ -148,9 +148,10 @@ function render(data) {
       addTool("Management analytics", "Campus metrics, breakdowns, and CSV reports", managementAnalyticsPanel);
       addTool("Student batches", "Open program and semester rosters and student course history", () => staffReport("student-batches"));
       addTool("Faculty allocations", "Review teaching assignments by offering", () => staffReport("faculty-allocations"));
+      addTool("Staff action permissions", "Request or review institution restrictions", staffActionPolicyPanel);
       addTool("Operations queues", "See open work across campus teams", managementWork);
       addTool("Guardian authorizations", "Register or revoke approved contact", guardianAuthorizations);
-      addTool("Mentor risk policy", "Set the overdue assignment threshold", mentorRiskPolicy);
+      addTool("Mentor risk policy", "Set overdue work, quiz, and marks thresholds", mentorRiskPolicy);
       addTool("Audit log", "Review recorded staff activity", auditPanel);
     }
     if (["management", "professor", "assistant_professor", "hod", "academic_coordinator"].includes(role)) {
@@ -850,9 +851,21 @@ function operationalRoleChoices() {
   return choices("Role", "role", operationalRoles.map(role => [role, labelFor(role)]));
 }
 
-async function staffAccountsPanel() {
-  const accounts = await api("/accounts");
-  panel.replaceChildren(element("h3", "Staff accounts"));
+async function staffAccountsPanel(filters = {}, offset = 0) {
+  const pageSize = 25;
+  const query = new URLSearchParams({limit: pageSize + 1, offset});
+  for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value);
+  const entries = await api("/accounts?" + query);
+  const accounts = entries.slice(0, pageSize);
+  const roles = [...operationalRoles, "management", "user_admin"];
+  panel.replaceChildren(element("h3", "Staff accounts"),
+    form("Filter accounts", [
+      fillField("Name, Staff ID, or email", "q", filters.q || "", "search", false),
+      choices("Role", "role", [["", "All roles"], ...roles.map(role => [role, labelFor(role)])], filters.role || ""),
+      choices("Status", "status", [["", "All statuses"], ["active", "Active"], ["invited", "Invited"],
+        ["awaiting_activation", "Awaiting activation"], ["inactive", "Inactive"]], filters.status || ""),
+    ], values => staffAccountsPanel(values)),
+    button("Clear filters", () => staffAccountsPanel()));
   const inviteId = crypto.randomUUID();
   panel.append(form("Create and send invitation", [
     field("Full name", "full_name"), field("Email", "email", "email"),
@@ -870,11 +883,17 @@ async function staffAccountsPanel() {
         element("p", "Invitation ID: " + invitation.invitation_id), link);
     }
   }));
+  if (filters.department) panel.append(element("p", "Filtered by department"));
+  if (!accounts.length) panel.append(element("p", "No matching staff accounts."));
   for (const entry of accounts) {
     const card = element("article");
-    const state = entry.active ? "Active" : entry.accepted_at ? "Awaiting activation" : "Inactive";
+    const state = entry.active ? "Active" : entry.verified_at ? "Inactive"
+      : entry.accepted_at ? "Awaiting activation" : entry.invitation_id ? "Invited" : "Inactive";
     card.append(element("h4", entry.full_name), element("p", state),
       element("p", entry.roles.map(labelFor).join(", ")));
+    for (const department of entry.departments) {
+      card.append(button(department.name, () => staffAccountsPanel({...filters, department: department.id})));
+    }
     if (!entry.roles.some(role => ["management", "user_admin"].includes(role))) {
       const path = "/accounts/" + entry.user_id;
       if (entry.active || entry.accepted_at) card.append(button(entry.active ? "Deactivate" : "Activate", async () => {
@@ -890,6 +909,8 @@ async function staffAccountsPanel() {
     }
     panel.append(card);
   }
+  if (offset) panel.append(button("Previous page", () => staffAccountsPanel(filters, offset - pageSize)));
+  if (entries.length > pageSize) panel.append(button("Next page", () => staffAccountsPanel(filters, offset + pageSize)));
 }
 
 async function privilegedRolesPanel(role) {
@@ -927,6 +948,43 @@ async function privilegedRolesPanel(role) {
         }));
     }
     panel.append(card);
+  }
+}
+
+async function staffActionPolicyPanel() {
+  const path = "/action-policy";
+  const requests = await api(path);
+  const actions = [
+    ["staff_invitation", "Staff invitations", ["user_admin"]],
+    ["targeted_notices", "Targeted notice publishing", ["management", "mentor", "professor", "assistant_professor"]],
+    ["report_export", "Staff report exports", ["management", "finance", "hr", "mentor", "professor", "assistant_professor", "hod", "academic_coordinator"]],
+  ];
+  panel.replaceChildren(element("h3", "Staff action permissions"));
+  for (const [capability, title, roles] of actions) {
+    const section = element("section");
+    section.append(element("h4", title), form("Request a change", [
+      choices("Staff role", "role", roles.map(role => [role, labelFor(role)])),
+      choices("Change", "change", [["restrict", "Restrict"], ["restore", "Restore default access"]]),
+      field("Reason", "reason", "textarea"),
+    ], async ({role, change, reason}) => {
+      await api(path, "POST", {id: crypto.randomUUID(), capability, role, blocked: change === "restrict", reason});
+      await staffActionPolicyPanel();
+    }));
+    for (const entry of requests.filter(request => request.capability === capability)) {
+      const card = element("article");
+      card.append(element("h5", labelFor(entry.role) + " · " + labelFor(entry.state)),
+        element("p", entry.blocked ? "Restrict" : "Restore default access"), element("p", entry.reason));
+      if (entry.decision_note) card.append(element("p", entry.decision_note));
+      if (entry.may_decide) card.append(form("Save decision", [
+        choices("Decision", "decision", [["approve", "Approve"], ["reject", "Reject"]]),
+        field("Reviewer note", "note", "textarea"),
+      ], async ({decision, note}) => {
+        await api(path + "/" + entry.id + "/decision", "PUT", {approve: decision === "approve", note});
+        await staffActionPolicyPanel();
+      }));
+      section.append(card);
+    }
+    panel.append(section);
   }
 }
 
@@ -2052,11 +2110,21 @@ async function mentorProfile(student) {
 
 async function mentorRiskPolicy() {
   const policy = await api("/management/mentor-policy");
+  const academic = await api("/academic-alert-policy");
   const threshold = fillField("Overdue assignments needed for an alert (blank disables)", "overdue_threshold",
     policy.overdue_threshold, "number", false);
   panel.replaceChildren(element("h3", "Mentor risk policy"), form("Save risk policy", [threshold], async data => {
     await api("/management/mentor-policy", "PUT", {
       overdue_threshold: data.overdue_threshold === "" ? null : Number(data.overdue_threshold),
+    });
+    await mentorRiskPolicy();
+  }));
+  panel.append(form("Save academic thresholds", [
+    fillField("Quiz score threshold (%)", "quiz_percent", academic.quiz_percent, "number"),
+    fillField("Published marks threshold (%)", "marks_percent", academic.marks_percent, "number"),
+  ], async data => {
+    await api("/academic-alert-policy", "PUT", {
+      quiz_percent: Number(data.quiz_percent), marks_percent: Number(data.marks_percent),
     });
     await mentorRiskPolicy();
   }));
@@ -2311,9 +2379,18 @@ async function targetedNoticePanel(role) {
   panel.replaceChildren(element("h3", "Targeted notices"),
     button("Export recent delivery CSV", () => downloadStaffFile(path + "/export", "notice-delivery.csv")));
   const audience = role === "management" ? "program" : role === "mentor" ? "mentees" : "course";
-  const options = audience === "program" ? (await api("/admissions/programs")).map(row => [row.id,row.name])
-    : audience === "course" ? (await api("/faculty-dashboard")).map(row => [row.offering_id,row.title])
-    : [["", "My assigned mentees"]];
+  let options;
+  if (role === "management") {
+    const [programs, batches] = await Promise.all([api("/admissions/programs"), api(path + "/batches")]);
+    options = [
+      ...programs.map(row => [row.id, row.name + " · All semesters"]),
+      ...batches.map(row => [row.program_id + ":" + row.semester, row.program + " · Semester " + row.semester]),
+    ];
+  } else if (audience === "course") {
+    options = (await api("/faculty-dashboard")).map(row => [row.offering_id, row.title]);
+  } else {
+    options = [["", "My assigned mentees"]];
+  }
   if (options.length) {
     const targets = choices("Audience", "scope_id", options);
     const select = targets.querySelector("select");
@@ -2324,9 +2401,12 @@ async function targetedNoticePanel(role) {
       fillField("Schedule date and time (blank sends now)", "schedule", "", "datetime-local", false),
     ], async data => {
       const selected = Array.from(select.selectedOptions, option => option.value);
-      const batch = selected.map(scope => ({id: crypto.randomUUID(), audience_code: audience,
-        scope_id: scope || null, subject: data.subject, message: data.message,
-        schedule: data.schedule ? new Date(data.schedule).toISOString() : null}));
+      const batch = selected.map(scope => {
+        const [id, semester] = scope.split(":");
+        return {id: crypto.randomUUID(), audience_code: semester ? "batch" : audience,
+          scope_id: id || null, semester: semester ? Number(semester) : null, subject: data.subject,
+          message: data.message, schedule: data.schedule ? new Date(data.schedule).toISOString() : null};
+      });
       const attachment = data.pdf?.size ? (await pdfBody(data.pdf)).attachment : null;
       if (batch.length === 1) await api(path, "POST", {...batch[0], attachment});
       else await api(path + "/bulk", "POST", {notices: batch, attachment});

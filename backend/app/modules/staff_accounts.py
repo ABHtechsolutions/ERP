@@ -68,10 +68,6 @@ class PrivilegedRoleDecision(BaseModel):
     explanation: staff_workflows.Reason
 
 
-def directory(connection: Connection) -> list[dict]:
-    return [dict(row) for row in connection.execute(text("SELECT * FROM portal.staff_directory()")).mappings()]
-
-
 def invite(connection: Connection, body: Invitation) -> StaffInvitationGrant:
     token = secrets.token_urlsafe(32)
     staff_workflows.require_ok(connection.scalar(text("""

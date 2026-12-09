@@ -40,7 +40,8 @@ class ApprovalRequest(BaseModel):
 
 class TargetedNotice(BaseModel):
     id: UUID
-    audience_code: Literal["program", "course", "mentees"]
+    audience_code: Literal["program", "course", "mentees", "batch"]
+    semester: Annotated[int, Field(strict=True, ge=1, le=32767)] | None = None
     scope_id: UUID | None = None
     subject: Title
     message: Reason
@@ -49,8 +50,10 @@ class TargetedNotice(BaseModel):
 
     @model_validator(mode="after")
     def validate_audience(self):
+        if (self.audience_code == "batch") != (self.semester is not None):
+            raise ValueError("Choose a semester for a batch notice")
         if (self.audience_code == "mentees") != (self.scope_id is None):
-            raise ValueError("Choose a program or course for this audience.")
+            raise ValueError("Choose a program, batch, or course for this audience.")
         return self
 
 

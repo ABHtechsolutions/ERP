@@ -22,7 +22,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import make_engine, set_identity
 from app.core.pdf import text_pdf
-from app.modules import staff_reporting, student_campus
+from app.modules import staff_action_policy, staff_reporting, student_campus
 from app.modules import academic_records, account_setup, admissions, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, management_analytics, notifications, quizzes, staff, staff_accounts, staff_exams, staff_finance, staff_marks, staff_mfa, staff_operations, staff_teaching, staff_workflows, student_documents, student_services, students, support
 
 bearer = HTTPBearer(auto_error=False)
@@ -272,10 +272,13 @@ def create_app(
             return staff.dashboard(connection, staff_identity(connection, credentials))
 
     def active_staff(connection: Connection, credentials: HTTPAuthorizationCredentials | None,
-                     allowed: tuple[str, ...] = ()) -> staff.Role:
+                     allowed: tuple[str, ...] = (), *, capability: str | None = None) -> staff.Role:
         role = staff.activate(connection, staff_identity(connection, credentials))
         if allowed and role.code not in allowed:
             raise HTTPException(403, "This action is unavailable for the active role")
+        if capability and not connection.scalar(text("SELECT portal.staff_action_allowed(:capability)"),
+                                                {"capability": capability}):
+            raise HTTPException(403, "This action is restricted by institution policy")
         return role
 
     def teaching_access(connection: Connection, credentials: HTTPAuthorizationCredentials | None) -> None:
@@ -352,7 +355,7 @@ def create_app(
     @app.get("/api/v1/staff/targeted-notices/export")
     def export_targeted_notice_report(credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management", "mentor", "professor", "assistant_professor"))
+            active_staff(connection, credentials, ("management", "mentor", "professor", "assistant_professor"), capability="report_export")
             rows = staff_operations.rows(connection, "SELECT * FROM portal.export_targeted_notice_report()")
         fields = ("id", "title", "audience", "published_at", "recipients", "delivered", "read_count")
         output = StringIO(newline="")
@@ -364,21 +367,32 @@ def create_app(
         return Response(output.getvalue(), media_type="text/csv", headers={"Cache-Control": "no-store",
                         "Content-Disposition": 'attachment; filename="notice-delivery.csv"'})
 
+    @app.get("/api/v1/staff/targeted-notices/batches")
+    def targeted_notice_batches(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return staff_operations.rows(connection, """
+                SELECT program_id,program,semester FROM portal.management_student_batches()
+                ORDER BY program,semester,program_id
+            """)
+
     def send_targeted_notice(connection: Connection, body: staff_workflows.TargetedNotice, document: bytes | None):
         staff_operations.run(connection, """
-            SELECT portal.publish_notice_with_pdf(:id,:audience_code,:scope_id,:subject,:message,:schedule,:document,false)
+            SELECT portal.publish_targeted_notice_with_pdf(
+                :id,:audience_code,:scope_id,:subject,:message,:schedule,:document,CAST(:semester AS smallint))
         """, {**body.model_dump(exclude={"attachment"}), "document": document})
 
     @app.post("/api/v1/staff/targeted-notices", status_code=204)
     def publish_targeted_notice(body: staff_workflows.TargetedNotice, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management", "mentor", "professor", "assistant_professor"))
+            active_staff(connection, credentials, ("management", "mentor", "professor", "assistant_professor"), capability="targeted_notices")
             send_targeted_notice(connection, body, staff_workflows.notice_pdf(body.attachment))
 
     @app.post("/api/v1/staff/targeted-notices/bulk", status_code=204)
     def publish_targeted_notices(body: staff_workflows.TargetedNoticeBatch, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management", "professor", "assistant_professor"))
+            active_staff(connection, credentials, ("management", "professor", "assistant_professor"), capability="targeted_notices")
             document = staff_workflows.notice_pdf(body.attachment)
             for notice in sorted(body.notices, key=lambda item: item.id):
                 send_targeted_notice(connection, notice, document)
@@ -420,7 +434,7 @@ def create_app(
                                    q: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
                                    offset: Annotated[int, Query(ge=0)] = 0):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management",))
+            active_staff(connection, credentials, ("management",), capability="report_export")
             events = staff_workflows.audit(connection, q, offset)
             connection.execute(text("SELECT portal.audit_staff_report_access('audit_summary',NULL)"))
         output = StringIO(newline="")
@@ -793,6 +807,29 @@ def create_app(
             active_staff(connection, credentials, ("academic_coordinator",))
             admissions.set_offering(connection, program_id, offering_id, body.enabled)
 
+    @app.get("/api/v1/staff/action-policy")
+    def staff_action_settings(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.staff_action_requests()")
+
+    @app.post("/api/v1/staff/action-policy", status_code=204)
+    def request_staff_action(body: staff_action_policy.PolicyRequest, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            if not connection.scalar(text("SELECT portal.request_staff_action(:id,:role,:capability,:blocked,:reason)"),
+                                     body.model_dump()):
+                raise HTTPException(409, "A request already exists for this action and role")
+
+    @app.put("/api/v1/staff/action-policy/{policy_id}/decision", status_code=204)
+    def decide_staff_action(policy_id: UUID, body: staff_action_policy.PolicyDecision, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            if not connection.scalar(text("SELECT portal.decide_staff_action(:id,:approve,:note)"),
+                                     {"id": policy_id, **body.model_dump()}):
+                raise HTTPException(409, "An independent Management reviewer must decide a pending request")
+
     @app.get("/api/v1/staff/privileged-roles")
     def privileged_role_queue(credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"
@@ -815,17 +852,28 @@ def create_app(
                                  {"id": request_id, **body.model_dump()})
 
     @app.get("/api/v1/staff/accounts")
-    def staff_directory(credentials: Bearer, response: Response):
+    def staff_directory(credentials: Bearer, response: Response,
+                        q: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
+                        role: Annotated[str | None, Query(min_length=1, max_length=32)] = None,
+                        status: Literal["active", "invited", "awaiting_activation", "inactive"] | None = None,
+                        department: UUID | None = None,
+                        offset: Annotated[int, Query(ge=0)] = 0,
+                        limit: Annotated[int, Query(ge=1, le=200)] = 200):
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
             active_staff(connection, credentials, ("user_admin",))
-            return staff_accounts.directory(connection)
+            rows = staff_operations.rows(connection, """
+                SELECT * FROM portal.search_staff_directory(:query,:role,:status,:department,:size,:offset)
+            """, {"query": q, "role": role, "status": status, "department": department,
+                   "size": limit + 1, "offset": offset})
+        response.headers["X-Has-More"] = str(len(rows) > limit).lower()
+        return rows[:limit]
 
     @app.put("/api/v1/staff/invitations", response_model=staff_accounts.StaffInvitationGrant)
     def staff_invite(body: staff_accounts.Invitation, credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("user_admin",))
+            active_staff(connection, credentials, ("user_admin",), capability="staff_invitation")
             grant = staff_accounts.invite(connection, body)
         return grant.model_copy(update={"emailed": staff_accounts.deliver_invitation(grant, body.email, demo_enabled)})
 
@@ -927,7 +975,7 @@ def create_app(
         if period.day != 1:
             raise HTTPException(422, "Choose the first day of the payroll month")
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("hr", "management"))
+            active_staff(connection, credentials, ("hr", "management"), capability="report_export")
             rows = staff_operations.rows(connection, "SELECT * FROM portal.approved_payroll_export(:period)",
                                          {"period": period})
         output = StringIO(newline="")
@@ -1724,7 +1772,7 @@ def create_app(
         if not 0 <= (through_on - from_on).days <= 366:
             raise HTTPException(422, "Choose a date range up to 367 days")
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("finance", "management"))
+            active_staff(connection, credentials, ("finance", "management"), capability="report_export")
             rows = staff_operations.rows(connection, "SELECT * FROM portal.finance_invoice_export(:start,:end,:overdue)",
                                          {"start": from_on, "end": through_on, "overdue": overdue})
         fields = ("id", "roll_number", "reference", "description", "due_on", "face_paise", "credits_paise",
@@ -1801,7 +1849,7 @@ def create_app(
     @app.get("/api/v1/staff/finance/reconciliation/export")
     def export_finance_reconciliation(from_on: date, through_on: date, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("finance", "management"))
+            active_staff(connection, credentials, ("finance", "management"), capability="report_export")
             rows = reconciliation_rows(connection, from_on, through_on)
             connection.execute(text("SELECT portal.audit_staff_report_access('finance_reconciliation',NULL)"))
         fields = ("method","mode","status","payments","amount_paise")
@@ -2084,8 +2132,25 @@ def create_app(
         filters = {key: value for key, value in dict(offering=offering, semester=semester,
                                                     program=program, student=student).items() if value is not None}
         with engine.begin() as connection:
-            active_staff(connection, credentials, staff_reporting.REPORTS[report].roles)
+            active_staff(connection, credentials, staff_reporting.REPORTS[report].roles, capability="report_export")
             return staff_reporting.export(connection, report, filters)
+
+    @app.get("/api/v1/staff/academic-alert-policy", response_model=staff_reporting.AcademicAlertPolicy)
+    def academic_alert_policy(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return connection.execute(text("SELECT * FROM portal.staff_academic_alert_policy()")).mappings().one()
+
+    @app.put("/api/v1/staff/academic-alert-policy", status_code=204)
+    def update_academic_alert_policy(body: staff_reporting.AcademicAlertPolicy, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            if not connection.scalar(
+                text("SELECT portal.set_staff_academic_alert_policy(:quiz_percent,:marks_percent)"), body.model_dump()
+            ):
+                raise HTTPException(403, "The academic alert policy is unavailable")
+
 
     @app.get("/api/v1/staff/management/analytics")
     def management_overview(credentials: Bearer, response: Response):
@@ -2113,7 +2178,7 @@ def create_app(
                                  group: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
                                  format: management_analytics.ExportFormat = "csv"):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management",))
+            active_staff(connection, credentials, ("management",), capability="report_export")
             report = management_analytics.export(connection, topic, group, format)
             connection.execute(text("SELECT portal.audit_staff_report_access('management_analytics',NULL)"))
             return report
@@ -2128,7 +2193,7 @@ def create_app(
     @app.get("/api/v1/staff/management/work-summary.csv")
     def export_management_work_summary(credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management",))
+            active_staff(connection, credentials, ("management",), capability="report_export")
             counters = staff_operations.rows(connection, "SELECT * FROM portal.management_work_counts()")
             connection.execute(text("SELECT portal.audit_staff_report_access('operations_summary',NULL)"))
         output = StringIO(newline="")

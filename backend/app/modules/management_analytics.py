@@ -12,7 +12,7 @@ from openpyxl.cell import WriteOnlyCell
 from app.core.pdf import text_pdf
 
 ExportFormat = Literal["csv", "pdf", "xlsx"]
-Topic = Literal["students", "teaching", "staffing", "admissions", "fees", "results", "risk", "activity"]
+Topic = Literal["students", "teaching", "staffing", "admissions", "fees", "results", "risk", "activity", "faculty_workload"]
 
 REPORTS = {
     "students": ("Students by program", "Program", "Semester", (
@@ -25,6 +25,10 @@ REPORTS = {
     "staffing": ("Active staffing by role", "Role", None, (
         ("active_staff", "Active staff"), ("course_allocations", "Course allocations"),
         ("mentee_allocations", "Mentee allocations"),
+    )),
+    "faculty_workload": ("Faculty workload", "Faculty member", None, (
+        ("courses", "Allocated offerings"), ("upcoming_classes", "Upcoming classes"),
+        ("attendance_due", "Attendance rosters due"),
     )),
     "admissions": ("Admissions pipeline", "Current stage", "Program", (
         ("applications", "Applications"),
@@ -55,12 +59,18 @@ def parameters(topic: Topic, group: str | None) -> dict:
     return {"topic": topic, "group": group}
 
 
+def report_source(topic: Topic) -> str:
+    if topic == "faculty_workload":
+        return "portal.management_faculty_workload()"
+    return "portal.management_analytics(:topic,:group)"
+
+
 def page(connection: Connection, topic: Topic, group: str | None, limit: int, offset: int) -> dict:
     parameters_for_query = parameters(topic, group)
     title, grouping, drilldown, fields = REPORTS[topic]
-    data = connection.execute(text("""
+    data = connection.execute(text(f"""
         WITH report AS MATERIALIZED (
-            SELECT * FROM portal.management_analytics(:topic,:group)
+            SELECT * FROM {report_source(topic)}
         ), page AS (
             SELECT * FROM report ORDER BY label,group_key LIMIT :limit OFFSET :offset
         )
@@ -85,8 +95,8 @@ def csv_label(value: str) -> str:
 def export(connection: Connection, topic: Topic, group: str | None, format: ExportFormat = "csv") -> Response:
     params = parameters(topic, group)
     title, grouping, drilldown, fields = REPORTS[topic]
-    rows = connection.execute(text("""
-        SELECT label,metrics FROM portal.management_analytics(:topic,:group) ORDER BY label,group_key
+    rows = connection.execute(text(f"""
+        SELECT label,metrics FROM {report_source(topic)} ORDER BY label,group_key
     """), params).mappings()
     headings = [grouping if group is None else drilldown, *(label for _, label in fields)]
     records = ([row["label"], *(row["metrics"].get(key) for key, _ in fields)] for row in rows)

@@ -184,6 +184,14 @@ def test_curriculum_attendance_and_course_discussions():
             """), {**scope, "invoice": invoice})
         [alert] = client.get(alerts, headers=mentor).raise_for_status().json()["items"]
         assert not alert["overdue_fee"] and alert["low_quizzes"] == 0 and alert["low_marks"] == 1
+        policy_path = "/api/v1/staff/academic-alert-policy"
+        assert client.get(policy_path, headers=manager).json() == {"quiz_percent": 40, "marks_percent": 40}
+        policy = {"quiz_percent": 85, "marks_percent": 30}
+        assert client.put(policy_path, headers=mentor, json=policy).status_code == 403
+        assert client.put(policy_path, headers=manager, json=policy).status_code == 204
+        [alert] = client.get(alerts, headers=mentor).raise_for_status().json()["items"]
+        assert alert["low_quizzes"] == 1 and alert["low_marks"] == 0
+        assert client.put(policy_path, headers=manager, json={"quiz_percent": 40, "marks_percent": 40}).status_code == 204
         notices = "/api/v1/staff/targeted-notices"
         valid = {"id":"00000000-0000-4000-8000-000000000001","audience_code":"course","scope_id":str(offering),
                  "subject":"Synthetic batch notice","message":"Class update"}
@@ -214,6 +222,14 @@ def test_curriculum_attendance_and_course_discussions():
             rows = list(csv.reader(StringIO(exported.text)))
             assert len(rows) == response.json()["total"] + 1
             assert "Synthetic Applicant" not in exported.text and "analytics@example.test" not in exported.text
+        workload = reports["faculty_workload"]
+        faculty_metrics = {row["label"]: row["metrics"] for row in workload}
+        assert set(faculty_metrics) == {"Teacher", "Other Teacher"}
+        assert faculty_metrics["Other Teacher"] == {"courses": 0, "upcoming_classes": 0, "attendance_due": 0}
+        assert faculty_metrics["Teacher"]["courses"] == 1
+        assert faculty_metrics["Teacher"]["upcoming_classes"] >= 1
+        assert faculty_metrics["Teacher"]["attendance_due"] >= 1
+        assert client.get(analytics + "/faculty_workload", headers=teacher).status_code == 403
         assert len(reports["activity"]) == 12
         assert sum(row["metrics"]["students"] for row in reports["students"]) == 2
         assert reports["admissions"][0]["metrics"] == {"applications": 1}

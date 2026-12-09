@@ -31,6 +31,15 @@ def test_staff_invitation_activation_and_role_revocation(tmp_path, monkeypatch):
         manager = add_staff(connection, north.institution_id, "manager", "Manager", secret, ("management",))
         privileged_user = add_staff(connection, north.institution_id, "candidate", "Candidate", secret,
                                     ("assistant_professor",))
+        department = connection.scalar(text(
+            "INSERT INTO portal.departments(institution_id,code,name) "
+            "VALUES(:campus,'TST','Synthetic Department') RETURNING id"
+        ), {"campus": north.institution_id})
+        connection.execute(text("""
+            INSERT INTO portal.staff_department_scope(institution_id,user_id,binding_id,department_id)
+            SELECT institution_id,user_id,id,:department FROM portal.staff_role_bindings
+            WHERE (institution_id,user_id,role)=(:campus,:staff,'assistant_professor')
+        """), {"campus": north.institution_id, "staff": privileged_user, "department": department})
 
     with TestClient(create_app(os.environ["PORTAL_TEST_RUNTIME_URL"], secrets.token_urlsafe(48), demo_enabled=True)) as client:
         def headers(token):
@@ -61,6 +70,17 @@ def test_staff_invitation_activation_and_role_revocation(tmp_path, monkeypatch):
         assert current["emailed"]
         assert any(current["token"] in entry.read_text() for entry in invite_outbox.glob("*.eml"))
         accounts = "/api/v1/staff/accounts"
+        matching = client.get(accounts, headers=admin, params={
+            "q": "emp-010", "role": "assistant_professor", "status": "invited",
+        }).raise_for_status().json()
+        assert [row["staff_identifier"] for row in matching] == ["emp-010"]
+        assert client.get(accounts, headers=admin, params={"status": "active", "q": "emp-010"}).json() == []
+        assert client.get(accounts, headers=outside, params={"q": "emp-010"}).json() == []
+        assert client.get(accounts, headers=admin, params={"limit": 1}).headers["X-Has-More"] == "true"
+        by_department = {"department": str(department)}
+        [in_department] = client.get(accounts, headers=admin, params=by_department).raise_for_status().json()
+        assert in_department["user_id"] == str(privileged_user)
+        assert client.get(accounts, headers=outside, params=by_department).json() == []
         records = client.get(accounts, headers=admin).raise_for_status().json()
         faculty = next(item for item in records if item["invitation_id"] == invite["id"])
         user = faculty["user_id"]
@@ -88,6 +108,30 @@ def test_staff_invitation_activation_and_role_revocation(tmp_path, monkeypatch):
         assert client.put(vote, headers=admin, json=decision).status_code == 403
         manager_as_requester = headers(select(login(north.institution,"admin",secret).json()["access_token"],"management"))
         other_manager = headers(select(login(south.institution,"admin",secret).json()["access_token"],"management"))
+        permissions = "/api/v1/staff/action-policy"
+        setting = {"id": str(uuid4()), "role": "user_admin", "capability": "staff_invitation",
+                   "blocked": True, "reason": "Suspend synthetic invitations"}
+        approval = {"approve": True, "note": "Independent review"}
+        setting_vote = permissions + "/" + setting["id"] + "/decision"
+        assert client.post(permissions, headers=admin, json=setting).status_code == 403
+        assert client.post(permissions, headers=manager_as_requester, json=setting).status_code == 204
+        duplicate = {**setting, "id": str(uuid4())}
+        assert client.post(permissions, headers=audit, json=duplicate).status_code == 409
+        assert client.put(setting_vote, headers=manager_as_requester, json=approval).status_code == 409
+        assert client.put(setting_vote, headers=other_manager, json=approval).status_code == 409
+        assert client.get(permissions, headers=other_manager).json() == []
+        assert client.get(permissions, headers=audit).json()[0]["may_decide"]
+        assert client.put(setting_vote, headers=audit, json=approval).status_code == 204
+        assert client.put(path, headers=admin, json=invite).status_code == 403
+        outside_invite = {**invite, "id": str(uuid4()), "email": "south@example.test"}
+        assert client.put(path, headers=outside, json=outside_invite).status_code == 200
+        restore = {**setting, "id": str(uuid4()), "blocked": False, "reason": "Resume invitations"}
+        assert client.post(permissions, headers=manager_as_requester, json=restore).status_code == 204
+        assert client.put(permissions + "/" + restore["id"] + "/decision", headers=audit,
+                          json=approval).status_code == 204
+        new_invite = {**invite, "id": str(uuid4()), "email": "new@example.test", "staff_identifier": "EMP-011"}
+        assert client.put(path, headers=admin, json=new_invite).status_code == 200
+
         assert client.put(vote, headers=manager_as_requester, json=decision).status_code == 404
         assert client.put(vote, headers=other_manager, json=decision).status_code == 404
         assert client.get(privileged, headers=other_manager).json() == []
