@@ -105,12 +105,31 @@ def test_curriculum_attendance_and_course_discussions():
         outside=login("other","professor")
         student=login("CSE001")
         manager=login("manager","management")
+        with owner.begin() as connection:
+            add_staff(connection, institution, "approver", "Independent Manager", password, ("management",))
+        approver = login("approver","management")
+        policies = "/api/v1/staff/action-policy"
+        catalog = client.get(policies + "/catalog", headers=manager).raise_for_status().json()
+        assert any(item["id"] == "teaching_assessments" for item in catalog)
+        restriction = {"id": str(uuid4()), "role": "professor", "capability": "teaching_assessments",
+                       "blocked": True, "reason": "Synthetic workload policy"}
+        vote = {"approve": True, "note": "Independent review"}
+        assert client.post(policies, headers=manager, json={**restriction, "role": "hr"}).status_code == 422
+        assert client.post(policies, headers=manager, json=restriction).status_code == 204
+        decision = policies + "/" + restriction["id"] + "/decision"
+        assert client.put(decision, headers=manager, json=vote).status_code == 409
+        assert client.put(decision, headers=approver, json=vote).status_code == 204
         assessment = "/api/v1/staff/assessments"
         authored_id = str(uuid4())
         quiz_path = f"/api/v1/staff/quizzes/{authored_id}"
         authored = {"offering_id": str(offering), "title": "Scoped authored quiz",
                     "due_at": "2099-01-01T00:00:00Z", "duration_minutes": 15, "attempt_limit": 1,
                     "questions": [{"prompt": "Which is FIFO?", "choices": ["Queue", "Stack"], "answer": 1}]}
+        denied = client.put(quiz_path, headers=teacher, json=authored)
+        assert denied.status_code == 403 and "institution policy" in denied.json()["detail"]
+        restore = {**restriction, "id": str(uuid4()), "blocked": False}
+        assert client.post(policies, headers=manager, json=restore).status_code == 204
+        assert client.put(policies + "/" + restore["id"] + "/decision", headers=approver, json=vote).status_code == 204
         assert client.put(quiz_path, headers=teacher, json=authored).status_code == 204
         rows = client.get(assessment, headers=teacher).raise_for_status().json()["quizzes"]
         [draft_quiz] = [row for row in rows if row["id"] == authored_id]
@@ -191,7 +210,28 @@ def test_curriculum_attendance_and_course_discussions():
         assert client.put(policy_path, headers=manager, json=policy).status_code == 204
         [alert] = client.get(alerts, headers=mentor).raise_for_status().json()["items"]
         assert alert["low_quizzes"] == 1 and alert["low_marks"] == 0
+        with owner.begin() as connection:
+            connection.execute(text("SELECT portal.refresh_mentor_risk_notices()"))
+            connection.execute(text("SELECT portal.refresh_mentor_risk_notices()"))
+            risks = connection.execute(text("""
+                SELECT kind FROM portal.mentor_risk_notices
+                WHERE institution_id=:campus AND student_user_id=:pupil
+                  AND kind IN ('quizzes','marks') AND cleared_at IS NULL
+            """), scope).scalars().all()
+        assert risks == ["quizzes"]
+        inbox = client.get("/api/v1/staff/notifications", headers=mentor).raise_for_status().json()
+        assert any(notice["kind"] == "mentor_risk" for notice in inbox)
+
         assert client.put(policy_path, headers=manager, json={"quiz_percent": 40, "marks_percent": 40}).status_code == 204
+        with owner.begin() as connection:
+            connection.execute(text("SELECT portal.refresh_mentor_risk_notices()"))
+            risks = connection.execute(text("""
+                SELECT kind FROM portal.mentor_risk_notices
+                WHERE institution_id=:campus AND student_user_id=:pupil
+                  AND kind IN ('quizzes','marks') AND cleared_at IS NULL
+            """), scope).scalars().all()
+        assert risks == ["marks"]
+
         notices = "/api/v1/staff/targeted-notices"
         valid = {"id":"00000000-0000-4000-8000-000000000001","audience_code":"course","scope_id":str(offering),
                  "subject":"Synthetic batch notice","message":"Class update"}
@@ -210,7 +250,7 @@ def test_curriculum_attendance_and_course_discussions():
         overview = client.get(analytics, headers=manager).raise_for_status()
         assert overview.headers["cache-control"] == "no-store"
         assert overview.json()["summary"]["active_applications"] == 1
-        assert overview.json()["summary"]["students_at_risk"] == 0
+        assert overview.json()["summary"]["students_at_risk"] == 1
         reports = {}
         for report in overview.json()["reports"]:
             topic = report["topic"]

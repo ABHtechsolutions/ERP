@@ -986,14 +986,9 @@ async function privilegedRolesPanel(role) {
 
 async function staffActionPolicyPanel() {
   const path = "/action-policy";
-  const requests = await api(path);
-  const actions = [
-    ["staff_invitation", "Staff invitations", ["user_admin"]],
-    ["targeted_notices", "Targeted notice publishing", ["management", "mentor", "professor", "assistant_professor"]],
-    ["report_export", "Staff report exports", ["management", "finance", "hr", "mentor", "professor", "assistant_professor", "hod", "academic_coordinator"]],
-  ];
+  const [requests, actions] = await Promise.all([api(path), api(path + "/catalog")]);
   panel.replaceChildren(element("h3", "Staff action permissions"));
-  for (const [capability, title, roles] of actions) {
+  for (const {id: capability, label: title, roles} of actions) {
     const section = element("section");
     section.append(element("h4", title), form("Request a change", [
       choices("Staff role", "role", roles.map(role => [role, labelFor(role)])),
@@ -1960,7 +1955,7 @@ async function staffReport(report, filters = {}, offset = 0) {
     panel.append(button("All offerings", () => staffReport(report)));
   }
   if (["mentee-progress", "mentor-alerts"].includes(report)) {
-    panel.append(element("p", "Scores below 40% are flagged for review. Quiz alerts use the best submitted attempt."));
+    panel.append(element("p", "Scores below the institution’s thresholds are flagged for review. Quiz alerts use the best submitted attempt."));
   }
   if (!view.items.length) {
     panel.append(element("p", "No records in this report."));
