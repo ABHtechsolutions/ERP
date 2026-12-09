@@ -1,3 +1,5 @@
+import {dataMode} from "@/lib/data/mode";
+import {UnavailableScreen} from "@/features/portal/unavailable";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -10,6 +12,7 @@ import { rupees } from "@/lib/domain/money";
 export const metadata: Metadata = { title: "Pay" };
 
 export default async function Pay({ params }: { params: Promise<{ id: string }> }) {
+  if(dataMode() === "fastapi")return <UnavailableScreen title="Payments" reason="Online checkout is disabled. Contact Finance for offline payment processing."/>;
   const { id } = await params;
   const [orders, items, payments] = await Promise.all([load("payment_orders"), load("fee_items"), load("payments")]);
   const order = orders.find((o) => o.id === id);

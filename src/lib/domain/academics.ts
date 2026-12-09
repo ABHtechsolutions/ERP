@@ -36,7 +36,7 @@ export type ClassOnDay = Row<"class_slots"> & {
 
 export function classesOn(date: string, slots: Row<"class_slots">[], changes: Row<"class_changes">[]): ClassOnDay[] {
   return slots
-    .filter((slot) => slot.weekday === weekdayOf(date))
+    .filter((slot) => (slot as Row<"class_slots"> & {session_date?:string}).session_date ? (slot as Row<"class_slots"> & {session_date:string}).session_date === date : slot.weekday === weekdayOf(date))
     .map((slot) => {
       const change = changes.find((c) => c.slot_id === slot.id && c.date === date);
       const moved = change?.kind === "moved";

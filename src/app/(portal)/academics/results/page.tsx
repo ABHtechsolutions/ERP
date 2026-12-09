@@ -1,3 +1,5 @@
+import { dataMode } from "@/lib/data/mode";
+import { SharedResults } from "@/features/portal/screens";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Metric, SegMeter } from "@/components/charts";
@@ -11,6 +13,7 @@ import { REVALUATION_FEE, rupees } from "@/lib/domain/money";
 export const metadata: Metadata = { title: "Results" };
 
 export default async function Results({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
+  if(dataMode() === "fastapi")return <SharedResults/>;
   const view = (await searchParams).view === "semesters" ? "semesters" : "subjects";
   const [results, marks, revaluations, courses] = await Promise.all([load("results"), load("internal_marks"), load("revaluations"), currentCourses()]);
   const semesters = [...new Set(results.map((r) => r.semester))].sort((a, b) => b - a);

@@ -1,3 +1,5 @@
+import {dataMode} from "@/lib/data/mode";
+import {UnavailableScreen} from "@/features/portal/unavailable";
 import type { Metadata } from "next";
 import { ActionForm } from "@/components/client";
 import { Empty, ListOr, PageHeader, Row, Section, Status } from "@/components/ui";
@@ -8,6 +10,7 @@ import { fmtDateTime } from "@/lib/domain/dates";
 export const metadata: Metadata = { title: "Meetings" };
 
 export default async function Meetings() {
+  if(dataMode() === "fastapi")return <UnavailableScreen title="Meeting booking" reason="Mentor meeting slots and bookings need matching shared-backend workflows."/>;
   const [slots, contacts, bookings] = await Promise.all([load("meeting_slots"), load("contacts"), load("bookings")]);
   // Only the taken slot ids are used here, never who booked them.
   const taken = new Set((await systemDb().list("bookings")).map((b) => b.slot_id));

@@ -1,3 +1,5 @@
+import { dataMode } from "@/lib/data/mode";
+import { SharedLogistics } from "@/features/portal/screens";
 import type { Metadata } from "next";
 import { ActionForm, AutoRefresh } from "@/components/client";
 import { Disclosure, ListOr, Notice, PageHeader, Row, Section, Status } from "@/components/ui";
@@ -8,6 +10,7 @@ import { simulatedPosition } from "@/lib/domain/transport";
 export const metadata: Metadata = { title: "Transport" };
 
 export default async function Transport() {
+  if(dataMode() === "fastapi")return <SharedLogistics kind="transport"/>;
   const [routes, passes] = await Promise.all([load("routes"), load("transport_passes")]);
   const route = byId(routes);
   const list = sortBy(routes, (r) => r.number);

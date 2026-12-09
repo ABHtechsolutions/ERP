@@ -1,6 +1,6 @@
 # Student portal
 
-Student-side web app built with Next.js, TypeScript and Tailwind CSS. It reads and writes the real PostgreSQL database through the FastAPI backend in `backend/`. There is no built-in sample data and no public demo login.
+Student-side web app built with Next.js, TypeScript and Tailwind CSS. It reads and writes the real PostgreSQL database through the FastAPI backend in `backend/`. FastAPI mode never falls back to sample data. Separate legacy developer modes remain available; do not use their seeders or CLI commands against the shared portal database.
 
 ## Requirements
 
@@ -20,27 +20,25 @@ npm install
 cp .env.example .env.local
 ```
 
-Set `PORTAL_BACKEND_URL` to the backend address (for example `http://127.0.0.1:8000` locally). On Vercel it is injected by the service binding in `vercel.json`. Never commit `.env.local`.
+Keep `DATA_SOURCE=fastapi`, set `PORTAL_INSTITUTION` to the college slug, and point `PORTAL_BACKEND_URL` at the local API. The example uses backend port 8028 and UI port 3028. Keep `APP_URL` consistent with the UI address. Never commit `.env.local`. No Vercel deployment is required for local use.
 
 ## Set up the database and backend
 
-Follow `backend/README.md`: create the PostgreSQL roles, set `PORTAL_DATABASE_URL`, `PORTAL_MIGRATION_DATABASE_URL` and `PORTAL_JWT_SECRET`, then run `alembic upgrade head` and start the API. The database starts empty. Real students and staff must be loaded into it; accounts exist only for people you add.
+For the existing shared Supabase testing database, follow [the local shared setup](backend/docs/original-student-ui-connection.md). Obtain the restricted runtime env file privately. Start `scripts.run_shared_backend` with that file and port 8028; it does not migrate, seed or start a local database. Do not run legacy Supabase seeders or create a replacement database.
+
+For a completely new isolated backend database, use `backend/README.md`; migrations require owner credentials and are separate from normal runtime configuration.
 
 ## Start
 
 ```sh
-npm run dev
+npm run dev -- --port 3028
 ```
 
-Open http://localhost:3000 and sign in with an institution code and a real account.
+Open http://127.0.0.1:3028/login and enter the Student ID and password. The institution is configured server-side. Staff sign in at http://127.0.0.1:8028/demo/staff using the same institution and their own Staff credentials. Both portals use the same hosted database.
 
 ## Stop
 
-Press `Ctrl+C` in the terminal running the app. If the terminal is gone:
-
-```sh
-lsof -ti tcp:3000 | xargs kill
-```
+Press `Ctrl+C` in the terminal running each service. Identify the specific process before stopping it; do not kill an unrelated service sharing a port.
 
 ## Test and build
 
@@ -58,7 +56,7 @@ npm start           # serve the production build on http://localhost:3000
 
 ## Faculty and admin actions
 
-This app has no staff screens. Use these commands instead.
+The shared Staff Portal is served by FastAPI at `/demo/staff`. Use it for shared Student/Staff workflows. The following commands belong to the separate legacy developer data model and are blocked in FastAPI mode:
 
 ```sh
 npm run staff -- pending                                   # list requests waiting for a decision
@@ -83,7 +81,7 @@ The earlier glossy 3D icons are kept but not used right now: `public/icons/*.png
 
 ## Payments
 
-With no keys, a built-in simulated gateway is used. No money moves and no card details are asked for.
+In FastAPI mode, the shared fee ledger and offline Finance processing are used; online checkout is disabled. The following simulated/Razorpay commands apply only to explicit legacy developer modes.
 
 For Razorpay **test mode**, set `RAZORPAY_KEY_ID` (must start with `rzp_test_`) and `RAZORPAY_KEY_SECRET` in `.env.local` and restart. Live keys are rejected. The webhook at `/api/payments/webhook` needs `RAZORPAY_WEBHOOK_SECRET` and a public address, so it cannot be reached on localhost. The Razorpay path is tested only with a faked gateway.
 

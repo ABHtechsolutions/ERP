@@ -1,0 +1,108 @@
+import "server-only";
+import { randomUUID } from "node:crypto";
+import { fastapiChangePassword, studentToken } from "./session.ts";
+import { portalJson, PortalApiError } from "./client.ts";
+import type { Profile } from "./student-reader.ts";
+import { UserError } from "../../features/errors.ts";
+import type { Done } from "../../features/handlers.ts";
+
+const unsupported=()=>{throw new UserError("This action is not connected to the shared backend yet. No data was changed.");};
+const json=(method:string,body:unknown)=>({method,headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+async function authenticated() {const token=await studentToken();if(!token)throw new UserError("Your session has ended. Sign in again.");return token;}
+export async function portalForm(key:string,values:Record<string,unknown>,form:FormData):Promise<Done>{
+  const token=await authenticated();
+  const text=(name:string)=>String(values[name]??"");
+  const operation=()=>{
+    const id=String(form.get("operationKey")??"");
+    if(!/^[0-9a-f-]{36}$/i.test(id))throw new UserError("Refresh the page before submitting this request.");
+    return id;
+  };
+  switch(key){
+    case "portalPassword":{
+      const error=await fastapiChangePassword(text("current"),text("password"));if(error)throw new UserError(error);
+      return {message:"Password changed. Sign in again.",redirect:"/login"};
+    }
+    case "portalPreferences":
+      await portalJson("/me/profile",token,json("PATCH",{email_notifications:values.email_notifications===true,sms_notifications:values.sms_notifications===true}));
+      return {message:"Notification preferences saved."};
+    case "portalEmergency":{
+      const p=await portalJson<Profile>("/me/profile",token);
+      await portalJson("/me/profile",token,json("PATCH",{emergency_contact:text("phone"),email_notifications:p.email_notifications,sms_notifications:p.sms_notifications}));
+      return {message:"Emergency phone saved."};
+    }
+    case "portalDocument":case "portalCertificate":{
+      let attachment;
+      if(key === "portalDocument"){
+        const file=form.get("file");
+        if(!(file instanceof File)||file.size===0||file.size>5*1024*1024||!file.name.toLowerCase().endsWith(".pdf"))throw new UserError("Choose a PDF up to 5 MB.");
+        attachment={filename:file.name,data:Buffer.from(await file.arrayBuffer()).toString("base64")};
+      }
+      await portalJson(`/me/documents/${operation()}?kind=${encodeURIComponent(text("kind"))}`,token,json("PUT",{comment:text("purpose"),attachment}));
+      return {message:"Document request saved."};
+    }
+    case "ticket":
+      await portalJson("/me/support",token,json("POST",{id:operation(),subject:text("subject"),category:text("category"),body:text("body")}));
+      return {message:"Support ticket saved."};
+    case "serviceRequest":
+      if(text("kind") !== "Leave")throw new UserError("Use Documents to request a certificate.");
+      await portalJson("/me/leave-requests",token,json("POST",{submission_key:operation(),starts_on:text("from_date"),ends_on:text("to_date"),reason:text("details")}));
+      return {message:"Leave request saved."};
+    case "profile":{
+      const p=await portalJson<Profile>("/me/profile",token);
+      await portalJson("/me/profile",token,json("PATCH",{mobile:text("phone"),address:text("address"),email_notifications:p.email_notifications,sms_notifications:p.sms_notifications}));
+      return {message:"Contact details saved to the shared database."};
+    }
+    case "submitAssignment":{
+      const file=form.get("file");
+      if(!(file instanceof File)||!file.name.toLowerCase().endsWith(".pdf")||file.size>5*1024*1024||file.size===0)throw new UserError("Choose a PDF up to 5 MB.");
+      const data=Buffer.from(await file.arrayBuffer());
+      if(!data.subarray(0,5).equals(Buffer.from("%PDF-")))throw new UserError("Choose a valid PDF file.");
+      const receipt=await portalJson<{receipt_id:string}>(`/me/assignments/${encodeURIComponent(text("assignmentId"))}/submission`,token,json("POST",{comment:"",attachment:{filename:file.name,data:data.toString("base64")}}));
+      return {message:`Submitted. Receipt ${receipt.receipt_id}.`};
+    }
+    case "message":
+      await portalJson(`/me/chat/${encodeURIComponent(text("contactId"))}`,token,json("POST",{id:randomUUID(),body:text("body")}));
+      return {message:"Message sent."};
+    case "mentorRequest":
+      await portalJson(`/me/alumni/${encodeURIComponent(text("contactId"))}/request`,token,json("PUT",{message:text("message")}));
+      return {message:"Mentor request sent."};
+    case "portalRevaluation":
+      await portalJson(`/me/results/${encodeURIComponent(text("resultId"))}/revaluations`,token,json("POST",{offering_id:text("offeringId"),reason:text("reason")}));
+      return {message:"Revaluation requested."};
+    case "careerProfile":
+      if(text("resumeDocumentId"))throw new UserError("Résumé attachments are not connected here yet. No changes were saved.");
+      await portalJson("/me/career/profile",token,json("PUT",{headline:text("headline"),skills:text("skills"),projects:text("projects"),links:text("links")}));
+      return {message:"Career profile saved."};
+    default:return unsupported();
+  }
+}
+export async function portalAction(name:string,id:string):Promise<Done>{
+  const token=await authenticated(),target=encodeURIComponent(id);
+  switch(name){
+    case "readNotification":await portalJson(`/me/notifications/${target}/read`,token,{method:"PUT"});return {message:"Notification marked as read."};
+    case "readNotifications":case "readAllNotifications":case "markAllRead":await portalJson("/me/notifications/read-all",token,{method:"PUT"});return {message:"Notifications marked as read."};
+    case "reserveBook":await portalJson(`/me/library/reserve/${target}`,token,{method:"PUT"});return {message:"Book reserved."};
+    case "cancelReservation":await portalJson(`/me/library/cancel/${target}`,token,{method:"PUT"});return {message:"Reservation cancelled."};
+    case "renewLoan":await portalJson(`/me/library/renew/${target}`,token,{method:"PUT"});return {message:"Loan renewed."};
+    case "applyOpening":await portalJson(`/me/career/openings/${target}/apply`,token,{method:"PUT"});return {message:"Application submitted."};
+    case "acceptOffer":case "declineOffer":await portalJson(`/me/career/offers/${target}/decision`,token,json("PUT",{outcome:name==="acceptOffer"?"accepted":"declined"}));return {message:"Offer response saved."};
+    case "startQuiz":{
+      const attempt=await portalJson<{id:string}>(`/me/quizzes/${target}/attempts`,token,{method:"POST"});
+      return {message:"Quiz started.",redirect:`/academics/quizzes/${attempt.id}`};
+    }
+    case "toggleMaterial":{
+      const courses=await portalJson<Array<{id:string}>>("/me/courses",token);
+      for(const c of courses){
+        const course=await portalJson<{lessons:Array<{id:string;completed:boolean}>}>(`/me/courses/${c.id}`,token);
+        const lesson=course.lessons.find(l=>l.id===id);
+        if(lesson){await portalJson(`/me/courses/${c.id}/lessons/${target}/completion`,token,json("PUT",{completed:!lesson.completed}));return {message:"Progress saved."};}
+      }
+      throw new UserError("Lesson not found.");
+    }
+    default:return unsupported();
+  }
+}
+export function portalError(error:unknown):never {
+  if(error instanceof PortalApiError)throw new UserError(error.status===409?"This action is no longer available. Refresh and try again.":error.status===422?"Check the submitted details. The backend rejected this request.":error.message);
+  throw error;
+}

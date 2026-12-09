@@ -29,6 +29,14 @@ export const REQUEST_KINDS = ["Bonafide certificate", "Transfer certificate", "C
 export const DOCUMENT_KINDS = ["Marksheet", "Income certificate", "Identity proof", "Résumé", "Medical certificate", "Other"];
 
 export const forms = {
+  portalPreferences: define("Save settings",z.object({email_notifications:checkbox,sms_notifications:checkbox}),[{name:"email_notifications",label:"Email notifications",type:"checkbox"},{name:"sms_notifications",label:"SMS notifications",type:"checkbox"}]),
+  portalPassword: define("Change password",z.object({current:required("your current password",256),password:z.string().min(12,"Use at least 12 characters.").max(256),confirm:z.string()}).refine(samePasswords,mismatch),[{name:"current",label:"Current password",type:"password",autoComplete:"current-password"},{name:"password",label:"New password",type:"password",autoComplete:"new-password",hint:"At least 12 characters."},{name:"confirm",label:"Repeat new password",type:"password",autoComplete:"new-password"}]),
+
+  portalRevaluation: define("Request revaluation",z.object({resultId:id,offeringId:chosen,reason:long("your request")}),[{name:"offeringId",label:"Course",type:"select"},{name:"reason",label:"Reason",type:"textarea"}]),
+  portalDocument: define("Submit document",z.object({kind:z.enum(["identity","prior_marksheet","category"]),purpose:long("the purpose")}),[{name:"kind",label:"Document type",type:"select",options:options("identity","prior_marksheet","category")},{name:"purpose",label:"Purpose",type:"textarea"},{name:"file",label:"PDF document",type:"file",accept:".pdf",hint:"One PDF, up to 5 MB."}]),
+  portalCertificate: define("Request certificate",z.object({kind:z.enum(["bonafide","transfer","transcript"]),purpose:long("the purpose")}),[{name:"kind",label:"Certificate",type:"select",options:options("bonafide","transfer","transcript")},{name:"purpose",label:"Purpose",type:"textarea"}]),
+  portalEmergency: define("Save emergency phone",z.object({phone}),[{name:"phone",label:"Emergency phone",type:"tel"}]),
+
   login: define("Sign in", z.object({ collegeId: required("your college ID", 30), password: required("your password", 100) }), [
     { name: "collegeId", label: "College ID", autoComplete: "username" },
     { name: "password", label: "Password", type: "password", autoComplete: "current-password" },

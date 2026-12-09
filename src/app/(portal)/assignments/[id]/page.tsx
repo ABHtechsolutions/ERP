@@ -9,13 +9,13 @@ import { dueStatus, fmtDateTime } from "@/lib/domain/dates";
 
 export const metadata: Metadata = { title: "Assignment" };
 
-const size = (bytes: number) => (bytes < 1048576 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toFixed(1)} MB`);
+const size = (bytes: number) => bytes == null ? "size not recorded" : (bytes < 1048576 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toFixed(1)} MB`);
 
 export default async function Assignment({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const a = (await assignmentsWithState()).find((x) => x.id === id);
   if (!a) notFound();
-  const block = submitBlock(a, a.submissions.length, Boolean(a.grade));
+  const block = "backend_can_submit" in a ? (a.backend_can_submit ? null : "Submissions are currently closed.") : submitBlock(a, a.submissions.length, Boolean(a.grade));
   const latest = a.latest;
 
   return (
@@ -52,7 +52,7 @@ export default async function Assignment({ params }: { params: Promise<{ id: str
                 ["File", `${latest.file_name}, ${size(latest.file_size)}`], ["Version", String(latest.version)],
                 ["Status", latest.is_late ? "Late" : "On time"],
               ]} />
-              <a href={`/api/files/submission/${latest.id}`} className={button.text}><Download size={20} strokeWidth={1.5} aria-hidden /> Download submitted file</a>
+              {latest.file_path && <a href={`/api/files/submission/${latest.id}`} className={button.text}><Download size={20} strokeWidth={1.5} aria-hidden /> Download submitted file</a>}
             </Card>
           )}
 

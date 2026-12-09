@@ -2,7 +2,6 @@ from uuid import UUID
 
 from sqlalchemy import Connection, create_engine, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.pool import NullPool
 
 
 def make_engine(database_url: str):
@@ -22,11 +21,14 @@ def make_engine(database_url: str):
     local = url.host in (None, 'localhost', '127.0.0.1', '::1')
     if not local and url.query.get('sslmode') not in ('require', 'verify-ca', 'verify-full'):
         raise ValueError('Hosted PostgreSQL requires an explicit TLS sslmode')
-    options = {'pool_pre_ping': True, 'connect_args': {'connect_timeout': 5}}
+    options = {'pool_pre_ping': True, 'hide_parameters': True, 'connect_args': {'connect_timeout': 5}}
     if supabase_pool:
-        # Let Supavisor manage server connections; transaction-mode poolers cannot
-        # safely reuse psycopg prepared statements across server connections.
-        options['poolclass'] = NullPool
+        # Supavisor session mode has a per-role client cap. Reuse a bounded pool
+        # instead of opening one connection for every simultaneous UI request.
+        # Three connections per process also leaves room for four local backends
+        # against the verified 15-client testing pool. Identity is transaction-local.
+        options.update(pool_size=3, max_overflow=0, pool_timeout=15, pool_recycle=300)
+        # Remain compatible with transaction-mode poolers too.
         options['connect_args']['prepare_threshold'] = None
     return create_engine(url, **options)
 

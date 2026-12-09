@@ -12,6 +12,6 @@ python -m scripts.run_shared_backend --env-file /private/path/backend-runtime.en
 
 Check `http://127.0.0.1:8000/health` and `/docs`. Staff sign-in is served at `/demo/staff`; serving this UI does not enable demo authentication or sandbox payments. The process binds only to localhost. Stop it with Ctrl+C. It does not seed, migrate, start or change a local PostgreSQL database.
 
-The Next.js server-side API connection uses `PORTAL_BACKEND_URL=http://127.0.0.1:8000` in its private `.env.local`. Restart Next.js after changing configuration. The original Student UI adapters still need completion; setting this URL alone does not establish that every original screen is connected. Do not label the separate `/shared-student` screen as acceptance of the original UI design requirement.
+The Next.js server-side API connection uses `PORTAL_BACKEND_URL=http://127.0.0.1:8000` in its private `.env.local`. Restart Next.js after changing configuration. Set `DATA_SOURCE=fastapi`, `PORTAL_INSTITUTION`, and `APP_URL` for the original UI. See [original UI connection and remaining gaps](original-student-ui-connection.md). Setting the backend URL alone does not establish that every screen is connected; `/shared-student` is a separate optional UI.
 
 Each tester must use their own Student and Staff logins. Successful writes commit to the shared hosted database and are available to authorized users on the next fetch or refresh. Automatic browser updates without refresh require a separate subscription/polling feature.

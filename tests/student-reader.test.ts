@@ -1,0 +1,31 @@
+import {afterEach,expect,it,vi} from "vitest";
+import {studentReader,studentRow,UnconnectedScreenError,type Profile} from "../src/lib/portal/student-reader";
+const profile:Profile={id:"student-1",institution:"synthetic",name:"Tester",roll_number:"CSE001",program:"CSE",semester:1,email:null,mobile:null,address:null,emergency_contact:null,email_notifications:true,sms_notifications:false};
+afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();});
+function transport(data:Record<string,unknown>){vi.stubEnv("PORTAL_BACKEND_URL","http://127.0.0.1:8028");const fn=vi.fn().mockImplementation((url:URL)=>{const value=data[url.pathname.replace("/api/v1","")+url.search] ?? (url.pathname.endsWith("/timetable") ? {timezone:"Asia/Kolkata",sessions:[]} : undefined);return Promise.resolve(value===undefined?new Response(null,{status:503}):Response.json(value));});vi.stubGlobal("fetch",fn);return fn;}
+it("maps published marks and feedback without guessing timestamps or missing profile metadata",async()=>{
+ transport({"/me/courses":[{id:"offering-1",code:"CSE101",title:"Computing"}],"/me/assignments":[{id:"assignment-1",course_code:"CSE101",score:9,feedback:"Good work",maximum_marks:10,can_submit:false,submission:null}]});
+ const reader=studentReader("synthetic-token",profile);
+ expect((await reader.list("grades"))[0]).toMatchObject({marks:9,feedback:"Good work",graded_at:null,student_id:"student-1"});
+ expect((await reader.list("assignments"))[0]).toMatchObject({course_id:"offering-1",max_marks:10,backend_can_submit:false});
+ expect(studentRow(profile)).toMatchObject({department:"Not recorded",date_of_birth:""});
+});
+it("keeps real backend failures and unsupported workflows visible",async()=>{
+ transport({});const reader=studentReader("synthetic-token",profile);
+ await expect(reader.list("results")).rejects.toBeInstanceOf(UnconnectedScreenError);
+ await expect(reader.list("courses")).rejects.toMatchObject({status:503});
+});
+it("refuses ambiguous offering matches and caches API reads only within one Reader",async()=>{
+ const fetcher=transport({"/me/courses":[{id:"a",code:"CSE101"},{id:"b",code:"CSE101"}],"/me/assignments":[{id:"assignment-1",course_code:"CSE101"}]});
+ const reader=studentReader("synthetic-token",profile);
+ await expect(reader.list("assignments")).rejects.toThrow("unambiguously");
+ await reader.list("courses");expect(fetcher).toHaveBeenCalledTimes(2);
+ await studentReader("other-student-token",{...profile,id:"student-2"}).list("courses");expect(fetcher).toHaveBeenCalledTimes(3);
+});
+it("retains dates for dated sessions, including cancellations, instead of repeating classes weekly",async()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
+ const fn=transport({"/me/timetable?start=2026-10-15&end=2026-11-14":{timezone:"Asia/Kolkata",sessions:[{id:"session-1",offering_id:"offering-1",starts_at:"2026-12-10T09:00:00+05:30",ends_at:"2026-12-10T10:00:00+05:30",status:"cancelled",classroom:"Lab"}]}});
+ try {const reader=studentReader("synthetic-token",profile);expect((await reader.list("class_slots"))[0]).toMatchObject({session_date:"2026-12-10",start_time:"09:00"});expect((await reader.list("class_changes"))[0]).toMatchObject({kind:"cancelled",date:"2026-12-10"});expect(fn).toHaveBeenCalledTimes(4);}finally{vi.useRealTimers();}
+});
+
+it("converts ledger paise to UI rupees, including partial balances",async()=>{transport({"/me/fees":{invoices:[{id:"invoice",description:"Synthetic fee",due_on:"2026-12-30",outstanding_paise:12550,amount_paise:500000}]}});expect((await studentReader("synthetic-token",profile).list("fee_items"))[0]).toMatchObject({amount:125.5,status:"due"});});

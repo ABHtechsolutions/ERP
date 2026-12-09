@@ -28,3 +28,5 @@ describe("shared FastAPI connection", () => {
     await expect(portalJson("/me/profile", "synthetic-token")).rejects.toMatchObject({status:401,message:"Invalid ID or password."});
   });
 });
+
+it("normalizes transport errors without leaking connection details or propagating immutable DOMException objects",async()=>{vi.stubEnv("PORTAL_BACKEND_URL","http://127.0.0.1:8028");vi.stubGlobal("fetch",vi.fn().mockRejectedValue(new DOMException("private database host","TimeoutError")));await expect(portalRequest("/me/profile")).rejects.toMatchObject({status:503,message:"The portal is temporarily unavailable. Please try again."});});

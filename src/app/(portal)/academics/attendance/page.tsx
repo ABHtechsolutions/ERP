@@ -1,3 +1,5 @@
+import { dataMode } from "@/lib/data/mode";
+import { SharedAttendance } from "@/features/portal/screens";
 import type { Metadata } from "next";
 import { Metric, SegMeter } from "@/components/charts";
 import { ActionForm } from "@/components/client";
@@ -10,6 +12,7 @@ import { fmtDate } from "@/lib/domain/dates";
 export const metadata: Metadata = { title: "Attendance" };
 
 export default async function Attendance() {
+  if(dataMode() === "fastapi")return <SharedAttendance/>;
   const [courses, attendance, corrections] = await Promise.all([currentCourses(), load("attendance"), load("attendance_corrections")]);
   const course = byId(courses);
   const records = byId(attendance);

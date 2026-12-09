@@ -1,3 +1,5 @@
+import { dataMode } from "@/lib/data/mode";
+import { SharedSettings } from "@/features/portal/screens";
 import type { Metadata } from "next";
 import { ActionForm, LogoutButton } from "@/components/client";
 import { PageHeader, Section } from "@/components/ui";
@@ -6,6 +8,7 @@ import { load } from "@/features/data";
 export const metadata: Metadata = { title: "Settings" };
 
 export default async function Settings() {
+  if(dataMode() === "fastapi")return <SharedSettings/>;
   const s = (await load("student_settings"))[0];
   return (
     <>

@@ -1,3 +1,5 @@
+import { dataMode } from "@/lib/data/mode";
+import { SharedDocuments } from "@/features/portal/screens";
 import { Download } from "lucide-react";
 import type { Metadata } from "next";
 import { ActionForm } from "@/components/client";
@@ -9,6 +11,7 @@ export const metadata: Metadata = { title: "Documents" };
 const states = { verified: ["green", "Verified"], pending: ["amber", "Waiting for verification"], rejected: ["red", "Rejected"] } as const;
 
 export default async function Documents() {
+  if(dataMode() === "fastapi")return <SharedDocuments/>;
   const documents = sortBy(await load("documents"), (d) => -time(d.uploaded_at));
   return (
     <>

@@ -1,5 +1,6 @@
 // Sends signed-out visitors to /login and refreshes Supabase cookies.
 // This is a convenience only: every page and action checks the session itself.
+import { portalRequest } from "./lib/portal/client.ts";
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
@@ -9,6 +10,29 @@ export async function proxy(request: NextRequest) {
   if (request.nextUrl.pathname === "/shared-student" || request.nextUrl.pathname.startsWith("/shared-student/")) return NextResponse.next();
   // The real backend is the default. The old sample/Supabase modes run only when DATA_SOURCE asks for them
   // (developer and test use) and never on a Vercel production deployment.
+  if (process.env.DATA_SOURCE === "fastapi") {
+    if(request.nextUrl.pathname.startsWith("/api/") && !request.nextUrl.pathname.startsWith("/api/portal/"))return new NextResponse(null,{status:404});
+    if (PUBLIC.includes(request.nextUrl.pathname) || request.cookies.has("portal_student_access")) return NextResponse.next();
+    const refresh=request.cookies.get("portal_student_refresh")?.value;
+    if(refresh){
+      try {
+        const upstream=await portalRequest("/auth/refresh",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({refresh_token:refresh})});
+        if(upstream.ok){
+          const tokens=await upstream.json();
+          if(typeof tokens.access_token === "string" && typeof tokens.refresh_token === "string" && tokens.expires_in>0){
+            request.cookies.set("portal_student_access",tokens.access_token);
+            request.cookies.set("portal_student_refresh",tokens.refresh_token);
+            const response=NextResponse.next({request});
+            const opts={httpOnly:true,sameSite:"lax" as const,secure:(process.env.APP_URL??"").startsWith("https://"),path:"/"};
+            response.cookies.set("portal_student_access",tokens.access_token,{...opts,maxAge:tokens.expires_in});
+            response.cookies.set("portal_student_refresh",tokens.refresh_token,{...opts,maxAge:604800});
+            return response;
+          }
+        }
+      }catch{ return new NextResponse("The portal is temporarily unavailable. Please try again.",{status:503}); }
+    }
+    return NextResponse.redirect(new URL("/login", request.url));
+  }
   const legacy = ["sample", "supabase"].includes(process.env.DATA_SOURCE ?? "") && process.env.VERCEL_ENV !== "production";
   if (!legacy) {
     if (!["GET", "HEAD"].includes(request.method)) return new NextResponse(null, { status: 404 });

@@ -1,3 +1,5 @@
+import {dataMode} from "@/lib/data/mode";
+import {UnavailableScreen} from "@/features/portal/unavailable";
 import type { Metadata } from "next";
 import { ActionForm } from "@/components/client";
 import { Disclosure, ListOr, PageHeader, Row, Section, Status } from "@/components/ui";
@@ -10,6 +12,7 @@ export const metadata: Metadata = { title: "Registration" };
 const tone = (s: State) => (s === "approved" ? "green" : s === "rejected" ? "red" : "amber");
 
 export default async function Registration() {
+  if(dataMode() === "fastapi")return <UnavailableScreen title="Registration" reason="Elective selection and Student course-change requests need matching shared-backend workflows."/>;
   const [{ student }, courses, electives, requests] = await Promise.all([requireStudent(), currentCourses(), load("electives"), load("enrolment_requests")]);
   const next = student.semester + 1;
   const enrolled = requests.some((r) => r.kind === "semester" && r.subject === `Semester ${next} enrolment`);

@@ -1,11 +1,13 @@
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, Check, ChevronLeft, ChevronRight, CircleDot, Clock } from "lucide-react";
 import Link from "next/link";
+import { studentApi, type PublishedResult, type AttendanceReport } from "@/lib/portal/student-api";
+import { dataMode } from "@/lib/data/mode";
 import { ActionButton, ActionForm } from "@/components/client";
 import { SegMeter } from "@/components/charts";
 import { Glyph, type IconName } from "@/components/icons";
 import { Buddy, type Tip } from "@/components/pixel";
 import { Countdown } from "@/components/countdown";
-import { assignmentsWithState, byId, chatPreview, currentCourses, load, sortBy, time } from "@/features/data";
+import { assignmentsWithState, byId, chatPreview, currentCourses, dashboardLoad as load, sortBy, time } from "@/features/data";
 import { requireStudent } from "@/lib/auth";
 import { attendanceSummary, cgpa, classesOn, MIN_ATTENDANCE, nextClass, sgpa, type ClassOnDay } from "@/lib/domain/academics";
 import { addDays, clockMinutes, dayKey, dueStatus, fmtClock, fmtDate, fmtDateTime, fmtLongDate, fmtTime, nowMinutes, weekdayOf, type Tone } from "@/lib/domain/dates";
@@ -88,9 +90,17 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ w
 
   const pending = assignments.filter((a) => a.state === "pending");
   const first = pending[0];
-  const presence = sortBy(courses.map((c) => ({ course: c, ...attendanceSummary(attendance.filter((a) => a.course_id === c.id)) })), (s) => (s.low ? -1000 : 0) + s.percent);
-  const overall = attendanceSummary(attendance.filter((a) => course.has(a.course_id)));
-  const points = cgpa(results);
+  const publishedAttendance=dataMode() === "fastapi" ? await studentApi<AttendanceReport>("/me/attendance") : null;
+  const summaryFor=(id?:string)=>{
+    const legacy=attendanceSummary(attendance.filter(a=>!id||a.course_id===id));
+    if(!publishedAttendance)return legacy;
+    const actual=id?publishedAttendance.courses.find(c=>c.offering_id===id):publishedAttendance.overall;
+    return {...legacy,held:actual?.counted_sessions??0,attended:actual?.present??0,percent:actual?.percentage??0,low:actual?.below_minimum??false};
+  };
+  const presence = sortBy(courses.map((c) => ({ course: c, ...summaryFor(c.id) })), (s) => (s.low ? -1000 : 0) + s.percent);
+  const overall = summaryFor();
+  const published = dataMode() === "fastapi" ? await studentApi<PublishedResult[]>("/me/results") : null;
+  const points = published ? (published[0]?.cgpa ?? null) : cgpa(results);
 
   const dueFees = sortBy(fees.filter((f) => f.status === "due"), (f) => f.due_date);
   const owed = dueFees.reduce((sum, f) => sum + f.amount, 0);
@@ -132,9 +142,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ w
     const running = cgpa(results.filter((r) => r.semester <= semester));
     return own === null || running === null ? [] : [{ label: `Sem ${semester}`, sgpa: Number(own), cgpa: Number(running) }];
   });
-  const latest = terms.at(-1);
+  const latest = published ? (published[0] ? {label:published[0].semester,sgpa:published[0].sgpa,cgpa:published[0].cgpa} : undefined) : terms.at(-1);
   const before = terms.at(-2);
-  const change = latest && before ? Number((latest.sgpa - before.sgpa).toFixed(2)) : null;
+  const change = latest && latest.sgpa !== null && before ? Number((latest.sgpa - before.sgpa).toFixed(2)) : null;
 
   // Community: questions from your courses, and events still to come.
   const roots = sortBy(posts.filter((p) => !p.parent_id), (p) => -time(p.created_at)).slice(0, 3);
@@ -193,6 +203,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ w
 
   return (
     <div className="flex flex-col gap-6 xl:gap-8" data-wide>
+      {dataMode() === "fastapi" && <p role="status" className="mb-6 rounded-xl border border-edge bg-card p-4 text-muted">Connected to the shared database. Course-result charts, quizzes, discussions, events, documents and some service previews are not connected to this dashboard yet; empty previews for those areas do not mean no records exist.</p>}
       <header className="flex flex-col gap-4 pt-1">
         <p className="inline-flex w-fit items-center gap-2 rounded-full bg-field px-3 py-1.5 text-sm text-muted ring-1 ring-edge/30">
           <span aria-hidden className="size-2 rounded-full bg-green motion-safe:animate-pulse" />{greeting}, {student.name.split(/\s+/)[0]} · Updated <strong className="font-semibold text-ink">{fmtTime(new Date())}</strong>

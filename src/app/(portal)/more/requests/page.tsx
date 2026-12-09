@@ -1,3 +1,5 @@
+import { dataMode } from "@/lib/data/mode";
+import { SharedLeave } from "@/features/portal/screens";
 import { Download } from "lucide-react";
 import type { Metadata } from "next";
 import { ActionForm } from "@/components/client";
@@ -8,6 +10,7 @@ import { fmtDate } from "@/lib/domain/dates";
 export const metadata: Metadata = { title: "Requests" };
 
 export default async function Requests() {
+  if(dataMode() === "fastapi")return <SharedLeave/>;
   const requests = sortBy(await load("requests"), (r) => -time(r.created_at));
   return (
     <>

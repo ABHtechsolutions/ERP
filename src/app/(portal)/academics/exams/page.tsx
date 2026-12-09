@@ -1,3 +1,5 @@
+import { dataMode } from "@/lib/data/mode";
+import { SharedExams } from "@/features/portal/screens";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ActionButton } from "@/components/client";
@@ -9,6 +11,7 @@ import { rupees } from "@/lib/domain/money";
 export const metadata: Metadata = { title: "Exams" };
 
 export default async function Exams() {
+  if(dataMode() === "fastapi")return <SharedExams/>;
   const [exams, registrations, seats, fees, courses, results] = await Promise.all([
     load("exams"), load("exam_registrations"), load("seat_allocations"), load("fee_items"), load("courses"), load("results"),
   ]);

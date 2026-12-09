@@ -54,6 +54,12 @@ type Handler = (ctx: Ctx, data: Data, form: FormData) => Promise<Done>;
 type PublicForm = "login" | "forgot" | "reset" | "changePassword";
 
 export const formHandlers: Record<Exclude<FormKey, PublicForm>, Handler> = {
+  async portalPreferences(){throw new UserError("Use the shared backend for this action.");},
+  async portalPassword(){throw new UserError("Use the shared backend for this action.");},
+  async portalRevaluation(){throw new UserError("Use the shared backend for this action.");},
+  async portalDocument(){throw new UserError("Use the shared backend for this action.");},
+  async portalCertificate(){throw new UserError("Use the shared backend for this action.");},
+  async portalEmergency(){throw new UserError("Use the shared backend for this action.");},
   async profile(ctx, data: { phone: string; address: string }) {
     await ctx.write.update("students", ctx.student.id, { phone: data.phone, address: data.address });
     return done("Contact details saved.");

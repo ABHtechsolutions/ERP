@@ -1,3 +1,5 @@
+import {dataMode} from "@/lib/data/mode";
+import {UnavailableScreen} from "@/features/portal/unavailable";
 import type { Metadata } from "next";
 import { ListOr, PageHeader, Row, Section, Status } from "@/components/ui";
 import { load, sortBy } from "@/features/data";
@@ -7,6 +9,7 @@ export const metadata: Metadata = { title: "Calendar" };
 const kinds = { academic: "Academic", holiday: "Holiday", exam: "Exams" };
 
 export default async function Calendar() {
+  if(dataMode() === "fastapi")return <UnavailableScreen title="Academic calendar" reason="Academic dates and holidays are not exposed by the shared backend. The class timetable is connected under Academics \u2192 Timetable."/>;
   const events = sortBy(await load("calendar_events"), (e) => e.date);
   const today = dayKey();
   const row = (e: (typeof events)[number]) => (

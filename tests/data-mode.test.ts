@@ -11,3 +11,5 @@ it("rejects unrecognized configuration and preserves explicit development sample
  vi.stubEnv("DATA_SOURCE","sample");expect(()=>assertLegacyDataAccess()).not.toThrow();
  vi.stubEnv("DATA_SOURCE","supabase");expect(()=>assertLegacyDataAccess()).not.toThrow();
 });
+
+it("blocks legacy writes in native FastAPI mode",()=>{vi.stubEnv("DATA_SOURCE","fastapi");expect(dataMode()).toBe("fastapi");expect(()=>assertLegacyDataAccess()).toThrow("FastAPI");});

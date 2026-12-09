@@ -1,3 +1,4 @@
+import { dataMode } from "@/lib/data/mode";
 import type { Metadata } from "next";
 import { ActionForm } from "@/components/client";
 import { Details, PageHeader, Section } from "@/components/ui";
@@ -22,7 +23,7 @@ export default async function Profile() {
         <ActionForm form="profile" keepValues defaults={{ phone: student.phone, address: student.address }} />
       </Section>
       <Section title="Emergency contact">
-        <ActionForm form="emergencyContact" keepValues secondary defaults={{ name: contact?.name ?? "", relation: contact?.relation ?? "", phone: contact?.phone ?? "" }} />
+        {dataMode() === "fastapi" ? <ActionForm form="portalEmergency" keepValues secondary defaults={{phone:contact?.phone??""}}/> : <ActionForm form="emergencyContact" keepValues secondary defaults={{ name: contact?.name ?? "", relation: contact?.relation ?? "", phone: contact?.phone ?? "" }} />}
       </Section>
     </>
   );

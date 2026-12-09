@@ -1,3 +1,5 @@
+import {dataMode} from "@/lib/data/mode";
+import {redirect} from "next/navigation";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { PrintButton } from "@/components/client";
@@ -11,6 +13,7 @@ export const metadata: Metadata = { title: "Receipt" };
 
 export default async function Receipt({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  if(dataMode() === "fastapi")redirect(`/api/portal/fees/receipts/${encodeURIComponent(id)}`);
   const [{ student }, payments, orders, items] = await Promise.all([requireStudent(), load("payments"), load("payment_orders"), load("fee_items")]);
   const payment = payments.find((p) => p.id === id);
   if (!payment) notFound();

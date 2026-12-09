@@ -14,7 +14,7 @@ export default async function Courses() {
     const count = items.filter((m) => done.has(m.id)).length;
     const percent = items.length ? Math.round((count / items.length) * 100) : 0;
     return (
-      <Row key={c.id} href={`/academics/courses/${c.id}`} title={c.name} meta={`${c.code} · ${c.faculty} · ${c.credits} credits`} figure={`${percent}% done`}>
+      <Row key={c.id} href={`/academics/courses/${c.id}`} title={c.name} meta={`${c.code} · ${c.faculty} · ${c.credits ?? "Unrecorded"} credits`} figure={`${percent}% done`}>
         <GlassBar compact percent={percent} label={`${c.name}: ${count} of ${items.length} items done`} />
       </Row>
     );

@@ -25,13 +25,13 @@ export function portalRequest(path: string, options: RequestInit = {}): Promise<
     ...options,
     redirect: "error",
     cache: "no-store",
-    signal: options.signal ?? AbortSignal.timeout(5000),
-  });
+    signal: options.signal ?? AbortSignal.timeout(["GET", "HEAD"].includes(options.method??"GET") ? 15000 : 30000),
+  }).catch(() => { throw new PortalApiError(503); });
 }
 
 export class PortalApiError extends Error {
   constructor(public readonly status: number) {
-    super(status === 401 ? "Invalid ID or password." : status === 403 ?
+    super(status === 503 ? "The portal is temporarily unavailable. Please try again." : status === 401 ? "Invalid ID or password." : status === 403 ?
       "You do not have access to this action." : "The portal could not complete this request.");
   }
 }

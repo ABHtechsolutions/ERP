@@ -1,3 +1,5 @@
+import { dataMode } from "@/lib/data/mode";
+import { SharedCareer } from "@/features/portal/screens";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ActionButton, ActionForm } from "@/components/client";
@@ -10,6 +12,7 @@ export const metadata: Metadata = { title: "Placements" };
 const states = { applied: ["neutral", "Applied"], shortlisted: ["amber", "Shortlisted"], rejected: ["red", "Not selected"], offered: ["green", "Offer received"], accepted: ["green", "Accepted"], declined: ["neutral", "Declined"] } as const;
 
 export default async function Placements() {
+  if(dataMode() === "fastapi")return <SharedCareer/>;
   const [openings, applications, interviews, offers, profiles, documents, results] = await Promise.all([
     load("openings"), load("applications"), load("interviews"), load("offers"), load("career_profiles"), load("documents"), load("results"),
   ]);

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { dataMode } from "@/lib/data/mode";
 import { ActionForm } from "@/components/client";
 import { Notice } from "@/components/ui";
 
@@ -17,7 +18,7 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
       <ActionForm form="login" pill beforeSubmit={
         <Link href="/forgot-password" className="inline-flex min-h-11 items-center self-end rounded-md px-2 text-sm font-semibold">Forgot password?</Link>
       } />
-      {process.env.PORTAL_BACKEND_URL && (
+      {process.env.PORTAL_BACKEND_URL && dataMode() !== "fastapi" && (
         <Link href="/shared-student" className="text-sm font-semibold">Sign in to shared Student assignments</Link>
       )}
     </>

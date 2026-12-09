@@ -1,12 +1,12 @@
 /** Explicit modes prevent an unknown or hosted configuration from using sample data. */
-export type DataMode = "sample" | "supabase" | "shared";
+export type DataMode = "sample" | "supabase" | "shared" | "fastapi";
 export function dataMode(): DataMode {
   const value = process.env.DATA_SOURCE ?? "sample";
-  if (value !== "sample" && value !== "supabase" && value !== "shared") {
-    throw new Error("DATA_SOURCE must be sample, supabase or shared.");
+  if (value !== "sample" && value !== "supabase" && value !== "shared" && value !== "fastapi") {
+    throw new Error("DATA_SOURCE must be sample, supabase, shared or fastapi.");
   }
   return value;
 }
 export function assertLegacyDataAccess(): void {
-  if (dataMode() === "shared") throw new Error("Shared portal operations must use the FastAPI backend.");
+  if (["shared", "fastapi"].includes(dataMode())) throw new Error("Shared portal operations must use the FastAPI backend.");
 }

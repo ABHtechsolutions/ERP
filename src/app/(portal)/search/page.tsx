@@ -1,6 +1,7 @@
+import { dataMode } from "@/lib/data/mode";
 import type { Metadata } from "next";
 import { button, Empty, List, PageHeader, Row } from "@/components/ui";
-import { load } from "@/features/data";
+import { dashboardLoad as load } from "@/features/data";
 
 export const metadata: Metadata = { title: "Search" };
 
@@ -24,6 +25,7 @@ export default async function Search({ searchParams }: { searchParams: Promise<{
 
   return (
     <>
+      {dataMode() === "fastapi" && <p className="mb-4 text-muted">Search covers connected course, assignment, notice, lesson and library records. Campus events are not connected.</p>}
       <PageHeader title="Search" back={{ href: "/", label: "Home" }} />
       <form role="search" action="/search" className="mb-6 flex max-w-md gap-2">
         <label htmlFor="q" className="sr-only">Search the portal</label>

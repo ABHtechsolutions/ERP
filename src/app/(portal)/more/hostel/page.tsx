@@ -1,3 +1,5 @@
+import { dataMode } from "@/lib/data/mode";
+import { SharedLogistics } from "@/features/portal/screens";
 import type { Metadata } from "next";
 import { ActionForm } from "@/components/client";
 import { Details, Disclosure, Empty, ListOr, PageHeader, Row, Section, Status } from "@/components/ui";
@@ -8,6 +10,7 @@ export const metadata: Metadata = { title: "Hostel" };
 const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 export default async function Hostel() {
+  if(dataMode() === "fastapi")return <SharedLogistics kind="hostel"/>;
   const [allocations, menu, outpasses, complaints] = await Promise.all([load("hostel_allocations"), load("mess_menu"), load("outpasses"), load("complaints")]);
   const room = allocations[0];
   if (!room) {

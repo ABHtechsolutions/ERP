@@ -124,3 +124,8 @@ The new quiz and marks indicators flag scores below 40% for review. The quiz ind
 | Launch | Fresh disposable PostgreSQL migrated to 0066. 35 backend tests, 43 frontend tests, type checks and production build passed. | Target deployment, pilot roster and grants, HTTPS, monitoring, job ownership and restore drill |
 
 Management exports use the existing audited analytics route with the optional format query parameter. No schema change is needed for these formats.
+
+
+## 10 December 2026 — original Student UI/shared database connection evidence
+
+This checkpoint concerns integration, not completion of every PDF business workflow. The existing Student UI runs in `fastapi` mode against the same isolated hosted database as Staff. Eight account logins, 13 Staff role dashboards, four profile writes/reloads, four published grades/feedback, actual backend-restart persistence, PDF delivery, session refresh and bidirectional Student–Professor chat are verified. See [the connection report](original-student-ui-connection.md) and [sanitized evidence](evidence/original-ui-2026-12-10/). Existing business-requirement rows are not promoted to complete merely because their dashboard opens; remaining original-UI gaps are listed in the connection report. No migration was added; head remains `0080_hod_department_workflows`.

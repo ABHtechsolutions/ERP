@@ -1,3 +1,5 @@
+import {dataMode} from "@/lib/data/mode";
+import {SharedExams} from "@/features/portal/screens";
 import type { Metadata } from "next";
 import { PrintButton } from "@/components/client";
 import { Details, Empty, List, Notice, PageHeader, Row } from "@/components/ui";
@@ -8,6 +10,7 @@ import { fmtClock, fmtDate } from "@/lib/domain/dates";
 export const metadata: Metadata = { title: "Hall ticket" };
 
 export default async function HallTicket() {
+  if(dataMode() === "fastapi")return <SharedExams/>;
   const [{ student }, exams, registrations, seats, fees, courses] = await Promise.all([
     requireStudent(), load("exams"), load("exam_registrations"), load("seat_allocations"), load("fee_items"), load("courses"),
   ]);

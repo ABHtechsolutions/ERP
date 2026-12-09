@@ -1,0 +1,239 @@
+{
+  "project_ref": "alqrcludmrgflocqwnzm",
+  "assignment_id": "fbab5e30-170f-45c5-9a70-4a30f10a62db",
+  "checks": [
+    {
+      "check": "hosted restricted-role database health",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 1 student rejects incorrect password",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 1 student login",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 1 own Student profile",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 1 profile save",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 1 staff rejects incorrect password",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 1 staff login",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 1 Staff workspace",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 1 active role",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 2 student rejects incorrect password",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 2 student login",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 2 own Student profile",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 2 profile save",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 2 staff rejects incorrect password",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 2 staff login",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 2 Staff workspace",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 2 active role",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 3 student rejects incorrect password",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 3 student login",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 3 own Student profile",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 3 profile save",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 3 staff rejects incorrect password",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 3 staff login",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 3 Staff workspace",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 3 active role",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 4 student rejects incorrect password",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 4 student login",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 4 own Student profile",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 4 profile save",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 4 staff rejects incorrect password",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 4 staff login",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 4 Staff workspace",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 4 active role",
+      "status": "PASS"
+    },
+    {
+      "check": "Student token cannot access Staff workspace",
+      "status": "PASS"
+    },
+    {
+      "check": "Unauthenticated profile blocked",
+      "status": "PASS"
+    },
+    {
+      "check": "Professor assigned courses",
+      "status": "PASS"
+    },
+    {
+      "check": "Professor assignment draft saved",
+      "status": "PASS"
+    },
+    {
+      "check": "Professor assignment published",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 1 sees Professor assignment",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 1 PDF saved",
+      "status": "PASS"
+    },
+    {
+      "check": "Professor grades Tester 1",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 1 retrieves grade",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 2 sees Professor assignment",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 2 PDF saved",
+      "status": "PASS"
+    },
+    {
+      "check": "Professor grades Tester 2",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 2 retrieves grade",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 3 sees Professor assignment",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 3 PDF saved",
+      "status": "PASS"
+    },
+    {
+      "check": "Professor grades Tester 3",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 3 retrieves grade",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 4 sees Professor assignment",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 4 PDF saved",
+      "status": "PASS"
+    },
+    {
+      "check": "Professor grades Tester 4",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 4 retrieves grade",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 1 session survives new app instance",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 2 session survives new app instance",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 3 session survives new app instance",
+      "status": "PASS"
+    },
+    {
+      "check": "Tester 4 session survives new app instance",
+      "status": "PASS"
+    }
+  ],
+  "persisted_submissions": 4
+}

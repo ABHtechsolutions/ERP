@@ -1,3 +1,5 @@
+import {dataMode} from "@/lib/data/mode";
+import {UnavailableScreen} from "@/features/portal/unavailable";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ActionForm } from "@/components/client";
@@ -8,6 +10,7 @@ import { fmtDateTime } from "@/lib/domain/dates";
 export const metadata: Metadata = { title: "Discussion" };
 
 export default async function Discussion({ params }: { params: Promise<{ id: string }> }) {
+  if(dataMode() === "fastapi")return <UnavailableScreen title="Discussion" reason="This discussion-board detail screen needs a shared Student discussion API."/>;
   const { id } = await params;
   const posts = await load("discussion_posts");
   const question = posts.find((p) => p.id === id && !p.parent_id);

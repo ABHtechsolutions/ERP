@@ -1,0 +1,99 @@
+{
+  "runid": 1796856173926,
+  "status": "PASS",
+  "checks": [
+    {
+      "check": "Connected original route /academics",
+      "status": "PASS"
+    },
+    {
+      "check": "Connected original route /academics/courses",
+      "status": "PASS"
+    },
+    {
+      "check": "Connected original route /academics/attendance",
+      "status": "PASS"
+    },
+    {
+      "check": "Connected original route /academics/results",
+      "status": "PASS"
+    },
+    {
+      "check": "Connected original route /academics/quizzes",
+      "status": "PASS"
+    },
+    {
+      "check": "Connected original route /academics/timetable",
+      "status": "PASS"
+    },
+    {
+      "check": "Connected original route /academics/exams",
+      "status": "PASS"
+    },
+    {
+      "check": "Connected original route /fees",
+      "status": "PASS"
+    },
+    {
+      "check": "Connected original route /more/library",
+      "status": "PASS"
+    },
+    {
+      "check": "Connected original route /more/documents",
+      "status": "PASS"
+    },
+    {
+      "check": "Connected original route /more/requests",
+      "status": "PASS"
+    },
+    {
+      "check": "Connected original route /more/help",
+      "status": "PASS"
+    },
+    {
+      "check": "Connected original route /more/hostel",
+      "status": "PASS"
+    },
+    {
+      "check": "Connected original route /more/transport",
+      "status": "PASS"
+    },
+    {
+      "check": "Connected original route /more/placements",
+      "status": "PASS"
+    },
+    {
+      "check": "Connected original route /more/alumni",
+      "status": "PASS"
+    },
+    {
+      "check": "Connected original route /more/settings",
+      "status": "PASS"
+    },
+    {
+      "check": "Connected original route /notifications",
+      "status": "PASS"
+    },
+    {
+      "check": "Authenticated transcript PDF download",
+      "status": "PASS"
+    },
+    {
+      "check": "Expired access-cookie recovery through refresh token",
+      "status": "PASS"
+    },
+    {
+      "check": "Professor UI message saved",
+      "status": "PASS"
+    },
+    {
+      "check": "Professor message visible in original Student UI",
+      "status": "PASS"
+    },
+    {
+      "check": "Student reply persisted and visible to Professor",
+      "status": "PASS"
+    }
+  ],
+  "provenance": "Composite acceptance: 18 route checks, authenticated PDF download and token refresh, followed by three bidirectional chat checks. All use the same final application code."
+}

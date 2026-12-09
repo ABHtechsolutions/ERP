@@ -1,3 +1,5 @@
+import { dataMode } from "@/lib/data/mode";
+import { SharedSupport } from "@/features/portal/screens";
 import { Phone } from "lucide-react";
 import type { Metadata } from "next";
 import { ActionForm } from "@/components/client";
@@ -8,6 +10,7 @@ import { fmtDate } from "@/lib/domain/dates";
 export const metadata: Metadata = { title: "Help" };
 
 export default async function Help() {
+  if(dataMode() === "fastapi")return <SharedSupport/>;
   const [tickets, faqs, numbers] = await Promise.all([load("tickets"), load("faqs"), load("emergency_numbers")]);
   return (
     <>

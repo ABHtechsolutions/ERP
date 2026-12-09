@@ -1,4 +1,5 @@
 import "server-only";
+import { fastapiContext, fastapiSignIn, fastapiSignOut, fastapiChangePassword } from "../portal/session.ts";
 import { dataMode, assertLegacyDataAccess } from "../data/mode.ts";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServerClient } from "@supabase/ssr";
@@ -55,10 +56,11 @@ async function sampleStudentId(): Promise<string | null> {
   return session.exp > Date.now() && hash && version(hash) === session.v ? session.id : null;
 }
 
-export type Context = { student: Row<"students">; db: Reader };
+export type Context = { student: Row<"students">; db: Reader; institution?:string };
 
 /** The signed-in student and a database handle limited to their records. */
 export const getContext = cache(async (): Promise<Context | null> => {
+  if (dataMode() === "fastapi") return fastapiContext();
   if (dataMode() === "shared") return null;
   let id: string | null;
   let db: Reader;
@@ -82,6 +84,7 @@ export async function requireStudent(): Promise<Context> {
 const attempts = new Map<string, { count: number; until: number }>();
 
 export async function signIn(collegeId: string, password: string): Promise<string | null> {
+  if (dataMode() === "fastapi") return fastapiSignIn(collegeId, password);
   const key = collegeId.trim().toUpperCase();
   const entry = attempts.get(key);
   if (entry && entry.count >= 5 && entry.until > Date.now()) return "Too many attempts. Try again in 5 minutes.";
@@ -105,6 +108,7 @@ export async function signIn(collegeId: string, password: string): Promise<strin
 }
 
 export async function signOut() {
+  if (dataMode() === "fastapi") return fastapiSignOut();
   assertLegacyDataAccess();
   if (isSupabase()) await (await supabaseSession()).auth.signOut();
   (await cookies()).delete(SESSION_COOKIE);
@@ -157,6 +161,7 @@ export async function resetPassword(token: string, password: string): Promise<st
 }
 
 export async function changePassword(student: Row<"students">, current: string, next: string): Promise<string | null> {
+  if (dataMode() === "fastapi") return fastapiChangePassword(current, next);
   assertLegacyDataAccess();
   if (isSupabase()) {
     const client = await supabaseSession();

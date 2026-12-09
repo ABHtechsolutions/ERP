@@ -4,6 +4,8 @@ import Link from "next/link";
 import { ActionButton } from "@/components/client";
 import { button, ListOr, PageHeader, Row, Section, Status } from "@/components/ui";
 import { byId, load, sortBy } from "@/features/data";
+import { dataMode } from "@/lib/data/mode";
+import { studentApi } from "@/lib/portal/student-api";
 import { systemDb } from "@/lib/data";
 import { dayKey, fmtDate } from "@/lib/domain/dates";
 import { libraryFine, rupees } from "@/lib/domain/money";
@@ -14,7 +16,8 @@ export default async function Library({ searchParams }: { searchParams: Promise<
   const q = ((await searchParams).q ?? "").trim().slice(0, 80).toLowerCase();
   const [books, loans, reservations, resources] = await Promise.all([load("books"), load("loans"), load("reservations"), load("e_resources")]);
   // Only counts of copies on loan are used, not who has them.
-  const out = (await systemDb().list("loans", { returned_at: null })).reduce((map, l) => map.set(l.book_id, (map.get(l.book_id) ?? 0) + 1), new Map<string, number>());
+  const availability=dataMode() === "fastapi" ? new Map((await studentApi<{books:Array<{id:string;available:number}>}>("/me/library")).books.map(b=>[b.id,b.available])) : null;
+  const out = (dataMode() === "fastapi" ? [] : await systemDb().list("loans", { returned_at: null })).reduce((map, l) => map.set(l.book_id, (map.get(l.book_id) ?? 0) + 1), new Map<string, number>());
   const book = byId(books);
   const today = dayKey();
   const issued = sortBy(loans.filter((l) => !l.returned_at), (l) => l.due_date);
@@ -26,7 +29,7 @@ export default async function Library({ searchParams }: { searchParams: Promise<
       <PageHeader title="Library" back={{ href: "/more", label: "More" }} />
       <Section title="Issued to you">
         <ListOr items={issued} empty="No books issued" render={(l) => {
-          const fine = libraryFine(l.due_date, today);
+          const fine = dataMode() === "fastapi" ? 0 : libraryFine(l.due_date, today);
           return (
             <Row key={l.id} title={book.get(l.book_id)?.title} meta={`Renewed ${l.renewals} of 2 times`}
               status={fine ? <Status tone="red">Overdue since {fmtDate(l.due_date)} · Fine so far {rupees(fine)}</Status> : <Status tone="amber">Due {fmtDate(l.due_date)}</Status>}>
@@ -52,7 +55,7 @@ export default async function Library({ searchParams }: { searchParams: Promise<
           <button type="submit" className={button.secondary}>Search</button>
         </form>
         <ListOr items={found} empty="No books match" render={(b) => {
-          const free = Math.max(0, b.copies - (out.get(b.id) ?? 0));
+          const free = availability?.get(b.id) ?? Math.max(0, b.copies - (out.get(b.id) ?? 0));
           return (
             <Row key={b.id} title={b.title} meta={`${b.author} · Shelf ${b.shelf}`}
               status={free ? <Status tone="green">{free} of {b.copies} available</Status> : <Status tone="red">All copies issued</Status>}>

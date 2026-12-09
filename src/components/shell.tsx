@@ -25,11 +25,11 @@ function useNow(start: number) {
 
 const two = (n: number) => String(n).padStart(2, "0");
 
-function Brand({ className = "" }: { className?: string }) {
+function Brand({ className = "", institution="Sample College" }: { className?: string;institution?:string }) {
   return (
     <Link href="/" className={`flex h-11 items-center gap-3 rounded-md pr-2 text-lg font-bold ${className}`}>
       <Glyph name="cap" size={30} />
-      <span className="max-[440px]:sr-only">Sample College</span>
+      <span className="max-[440px]:sr-only">{institution}</span>
     </Link>
   );
 }
@@ -132,7 +132,7 @@ function AccountMenu({ name, email, initials }: { name: string; email: string; i
  * Beside it a panel lists the pages of the current section; longer lists fold into groups opened with a plus. The panel can be tucked away,
  * leaving only the rail. The choice is kept in a cookie so the server draws it the same way next time.
  */
-export function Sidebar({ counts, collapsed: start, name, email, initials }: { counts: Record<string, number>; collapsed: boolean; name: string; email: string; initials: string }) {
+export function Sidebar({ counts, collapsed: start, name, email, initials, institution="Sample College" }: { counts: Record<string, number>; collapsed: boolean; name: string; email: string; initials: string;institution?:string }) {
   const path = usePathname();
   const query = useSearchParams();
   const [collapsed, setCollapsed] = useState(start);
@@ -160,7 +160,7 @@ export function Sidebar({ counts, collapsed: start, name, email, initials }: { c
   return (
     <aside aria-label="Sections" className="no-print soft sticky top-5 hidden h-[calc(100dvh-2.5rem)] shrink-0 rounded-2xl lg:flex">
       <div className="flex w-[4.75rem] shrink-0 flex-col items-center rounded-l-2xl bg-card py-4 ring-1 ring-line">
-        <Link href="/" aria-label="Sample College home" className="flex size-12 items-center justify-center rounded-xl hover:bg-ink/5"><Glyph name="cap" size={32} /></Link>
+        <Link href="/" aria-label={`${institution} home`} className="flex size-12 items-center justify-center rounded-xl hover:bg-ink/5"><Glyph name="cap" size={32} /></Link>
         {collapsed && (
           <button type="button" onClick={toggle} aria-expanded={false} aria-label="Show the page list" className="mt-3 flex size-11 items-center justify-center rounded-xl text-muted hover:bg-ink/5 hover:text-ink">
             <Toggle size={20} strokeWidth={1.5} aria-hidden />
@@ -249,6 +249,7 @@ export function Sidebar({ counts, collapsed: start, name, email, initials }: { c
 }
 
 export type TopBarProps = {
+  institution?:string;
   theme: "light" | "dark";
   initials: string;
   unread: number;
@@ -294,7 +295,7 @@ function ThemeToggle({ start }: { start: "light" | "dark" }) {
 }
 
 /** The trail on the left, then the pills: search, quick actions, next class, messages, theme, bell, you. */
-export function TopBar({ theme: start_theme, initials, unread, now: start, next }: TopBarProps) {
+export function TopBar({ theme: start_theme, initials, unread, now: start, next,institution }: TopBarProps) {
   const path = usePathname();
   const crumbs = trail(path);
   const now = useNow(start);
@@ -306,7 +307,7 @@ export function TopBar({ theme: start_theme, initials, unread, now: start, next 
   const countdown = days ? `${days}d ${hours}h` : hours ? `${hours}h ${two(minutes)}m` : `${two(minutes)}:${two(Math.floor((left % 60_000) / 1000))}`;
   return (
     <header className="no-print flex flex-wrap items-center gap-x-4 gap-y-5 pb-6 lg:pb-8">
-      <Brand className="lg:hidden" />
+      <Brand className="lg:hidden" institution={institution}/>
       <nav aria-label="Breadcrumb" className="mr-auto hidden min-w-0 lg:block">
         <ol className="flex items-center gap-1 text-lg">
           <li><Link href="/" aria-label="Home" className="flex size-11 items-center justify-center rounded-full text-muted hover:bg-ink/5 hover:text-ink"><Glyph name="home" size={24} /></Link></li>

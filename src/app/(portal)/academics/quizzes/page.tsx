@@ -1,3 +1,5 @@
+import { dataMode } from "@/lib/data/mode";
+import { SharedQuizzes } from "@/features/portal/screens";
 import type { Metadata } from "next";
 import { ActionButton } from "@/components/client";
 import { ListOr, PageHeader, Row, Section, Status } from "@/components/ui";
@@ -7,6 +9,7 @@ import { fmtDateTime } from "@/lib/domain/dates";
 export const metadata: Metadata = { title: "Quizzes" };
 
 export default async function Quizzes() {
+  if(dataMode() === "fastapi")return <SharedQuizzes/>;
   const [quizzes, attempts, courses] = await Promise.all([load("quizzes"), load("quiz_attempts"), load("courses")]);
   const course = byId(courses);
   const quiz = byId(quizzes);

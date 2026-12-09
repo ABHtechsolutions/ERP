@@ -1,3 +1,5 @@
+import {dataMode} from "@/lib/data/mode";
+import {UnavailableScreen} from "@/features/portal/unavailable";
 import type { Metadata } from "next";
 import { ActionForm } from "@/components/client";
 import { Disclosure, ListOr, PageHeader, Row } from "@/components/ui";
@@ -7,6 +9,7 @@ import { fmtDate } from "@/lib/domain/dates";
 export const metadata: Metadata = { title: "Discussions" };
 
 export default async function Discussions() {
+  if(dataMode() === "fastapi")return <UnavailableScreen title="Discussions" reason="The original discussion-board screens need a shared Student discussion API. Assigned Student\u2013Staff chat is connected under Messages."/>;
   const [posts, courses] = await Promise.all([load("discussion_posts"), currentCourses()]);
   const course = byId(courses);
   const questions = sortBy(posts.filter((p) => !p.parent_id), (p) => -time(p.created_at));

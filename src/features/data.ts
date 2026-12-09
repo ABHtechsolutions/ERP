@@ -1,4 +1,5 @@
 import "server-only";
+import { UnconnectedScreenError } from "@/lib/portal/student-reader";
 import { cache } from "react";
 import { requireStudent } from "@/lib/auth";
 import type { Row, TableName } from "@/lib/schema";
@@ -33,4 +34,10 @@ export async function chatPreview() {
   const mail = sortBy(messages.filter((m) => people.some((p) => p.id === m.contact_id)), (m) => time(m.sent_at));
   const talking = people.find((p) => p.id === mail.at(-1)?.contact_id);
   return { people, talking, bubbles: mail.filter((m) => m.contact_id === talking?.id).slice(-3) };
+}
+
+/** Dashboard previews may be unavailable, but never silently turn a failed API into an empty list. */
+export async function dashboardLoad<K extends TableName>(table:K):Promise<Row<K>[]> {
+  try { return await load(table); }
+  catch(error) { if(error instanceof UnconnectedScreenError)return [];throw error; }
 }

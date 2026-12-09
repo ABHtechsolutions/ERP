@@ -1,11 +1,14 @@
 import pytest
-from sqlalchemy.pool import NullPool
+from sqlalchemy.pool import QueuePool
 from app.core.database import make_engine
 
 
 def test_hosted_pooler_uses_restricted_role_and_tls():
     engine = make_engine('postgresql+psycopg://portal_app.zqsmzkvgwnaqumweumxj:synthetic@aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres?sslmode=require')
-    assert isinstance(engine.pool, NullPool)
+    assert isinstance(engine.pool, QueuePool)
+    assert engine.pool.size() == 3
+    assert engine.pool._max_overflow == 0
+    assert engine.hide_parameters is True
     _, options = engine.dialect.create_connect_args(engine.url)
     assert options['sslmode'] == 'require'
     engine.dispose()

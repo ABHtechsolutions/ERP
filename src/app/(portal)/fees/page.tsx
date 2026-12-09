@@ -1,3 +1,5 @@
+import { dataMode } from "@/lib/data/mode";
+import { SharedFees } from "@/features/portal/screens";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ActionButton, ActionForm } from "@/components/client";
@@ -10,6 +12,7 @@ import { rupees } from "@/lib/domain/money";
 export const metadata: Metadata = { title: "Fees" };
 
 export default async function Fees() {
+  if(dataMode() === "fastapi")return <SharedFees/>;
   const [items, payments, refunds] = await Promise.all([load("fee_items"), load("payments"), load("refunds")]);
   const today = dayKey();
   const due = sortBy(items.filter((i) => i.status === "due"), (i) => i.due_date);

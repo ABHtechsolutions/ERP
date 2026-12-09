@@ -1,3 +1,5 @@
+import {dataMode} from "@/lib/data/mode";
+import {SharedResults} from "@/features/portal/screens";
 import type { Metadata } from "next";
 import { PrintButton } from "@/components/client";
 import { Details, List, PageHeader, Row, Section } from "@/components/ui";
@@ -8,6 +10,7 @@ import { cgpa, sgpa } from "@/lib/domain/academics";
 export const metadata: Metadata = { title: "Transcript" };
 
 export default async function Transcript() {
+  if(dataMode() === "fastapi")return <SharedResults/>;
   const [{ student }, results] = await Promise.all([requireStudent(), load("results")]);
   const semesters = [...new Set(results.map((r) => r.semester))].sort((a, b) => a - b);
   return (

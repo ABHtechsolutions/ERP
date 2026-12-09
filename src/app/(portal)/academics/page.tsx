@@ -1,7 +1,9 @@
+import { dataMode } from "@/lib/data/mode";
+import {studentApi,type PublishedResult,type AttendanceReport} from "@/lib/portal/student-api";
 import type { Metadata } from "next";
 import { Tiles } from "@/components/tiles";
 import { PageHeader } from "@/components/ui";
-import { currentCourses, load } from "@/features/data";
+import { currentCourses, dashboardLoad as load } from "@/features/data";
 import { attendanceSummary, cgpa, classesOn } from "@/lib/domain/academics";
 import { dayKey } from "@/lib/domain/dates";
 
@@ -10,8 +12,10 @@ export const metadata: Metadata = { title: "Academics" };
 export default async function Academics() {
   const [courses, slots, changes, attendance, results] = await Promise.all([currentCourses(), load("class_slots"), load("class_changes"), load("attendance"), load("results")]);
   const classes = classesOn(dayKey(), slots, changes).filter((c) => !c.cancelled && courses.some((x) => x.id === c.course_id)).length;
-  const low = courses.filter((c) => attendanceSummary(attendance.filter((a) => a.course_id === c.id)).low).length;
-  const points = cgpa(results);
+  const report=dataMode() === "fastapi"?await studentApi<AttendanceReport>("/me/attendance"):null;
+  const published=dataMode() === "fastapi"?await studentApi<PublishedResult[]>("/me/results"):null;
+  const low = report?report.courses.filter(c=>c.below_minimum).length: courses.filter((c) => attendanceSummary(attendance.filter((a) => a.course_id === c.id)).low).length;
+  const points = published?(published[0]?.cgpa??null):cgpa(results);
 
   return (
     <>

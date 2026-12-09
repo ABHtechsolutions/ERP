@@ -18,12 +18,12 @@ FastAPI ran locally through TestClient against the actual hosted PostgreSQL data
 
 The four synthetic account pairs use separate generated Student and Staff passwords, stored in a private local credential file outside Git. Do not publish passwords, backend signing secrets, owner URLs or runtime URLs in this document.
 
-## Still open
+## Original UI checkpoint
 
-- Connect the team lead's original Student screens to the shared API models and commands without changing their design. The separate shared Student screen is not acceptance for this requirement.
-- Verify browser behavior through those actual screens.
-- Obtain access to the existing official website deployment; configure its runtime secrets and restricted backend connection; publish reviewed changes.
-- Verify all four logins and saved changes through the official website before handing over credentials or calling it ready.
-- Verify target-environment recovery and assign background-job and monitoring owners before launch.
+The original Next.js route tree now uses FastAPI mode on local port 3028, with the same shared Supabase database as Staff on port 8028. Authentication, connected screen data and writes no longer use the legacy sample Writer. Existing styles and reusable UI components remain in use; data-contract differences and unsupported capabilities are explicit.
 
-The original Mac database and existing local pilot were not migrated or seeded. GitHub main was not changed by this checkpoint.
+64 UI tests, 39 backend integration tests, the production build, targeted adapter lint and a fresh disposable-database migration/restore check pass. 34 four-account browser checks and 23 additional screen/download/session/chat checks pass. A read-only hosted query verified four UI-written profile markers and four Professor grades. Four profile markers remained available after the actual local backend restart.
+
+Four simultaneous browser sessions exposed Supabase's 15-client session cap. The runtime now reuses three bounded connections per backend process with no overflow; the concurrent rerun passed. Database error parameters are hidden.
+
+See [connection details, evidence and exact gaps](original-student-ui-connection.md). This is local testing, not an official public deployment or certification of every portal workflow. Older registration, calendar, discussion, campus, scholarship, meeting and survey screens still have the documented gaps. Original Mac PostgreSQL and GitHub main remain unchanged by this checkpoint.

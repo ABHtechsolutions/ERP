@@ -1,3 +1,5 @@
+import { dataMode } from "@/lib/data/mode";
+import { SharedCourse } from "@/features/portal/screens";
 import { Download, ExternalLink } from "lucide-react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -11,6 +13,7 @@ const kinds = { note: "Notes", video: "Video", recording: "Recorded lecture" };
 
 export default async function Course({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  if(dataMode() === "fastapi")return <SharedCourse id={id}/>;
   const [courses, units, materials, progress] = await Promise.all([load("courses"), load("course_units"), load("materials"), load("material_progress")]);
   const course = courses.find((c) => c.id === id);
   if (!course) notFound();
@@ -20,7 +23,7 @@ export default async function Course({ params }: { params: Promise<{ id: string 
 
   return (
     <>
-      <PageHeader title={course.name} subtitle={`${course.code} · ${course.faculty} · ${course.credits} credits`} back={{ href: "/academics/courses", label: "Courses" }} />
+      <PageHeader title={course.name} subtitle={`${course.code} · ${course.faculty} · ${course.credits ?? "Unrecorded"} credits`} back={{ href: "/academics/courses", label: "Courses" }} />
       <div className="mb-6 max-w-md"><p className="mb-1">{count} of {mine.length} items done</p>
         <GlassBar percent={mine.length ? (count / mine.length) * 100 : 0} label={`Course progress: ${count} of ${mine.length} items done`} />
       </div>

@@ -18,9 +18,9 @@ export const clockMinutes = (time: string) => Number(time.slice(0, 2)) * 60 + Nu
 export const nowMinutes = (now = new Date()) =>
   clockMinutes(new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now));
 
-export const fmtDate = (v: string | Date) => shortDate.format(asDate(v));
+export const fmtDate = (v: string | Date) => v ? shortDate.format(asDate(v)) : "Date not recorded";
 export const fmtLongDate = (v: string | Date) => longDate.format(asDate(v));
-export const fmtFullDate = (v: string | Date) => fullDate.format(asDate(v));
+export const fmtFullDate = (v: string | Date) => v ? fullDate.format(asDate(v)) : "Not recorded";
 export const fmtTime = (v: string | Date) => clock.format(new Date(v)).toUpperCase();
 export const fmtClock = (hhmm: string) => fmtTime(`2000-01-01T${hhmm}:00+05:30`);
 export const fmtDateTime = (v: string | Date) => `${fmtDate(v)}, ${fmtTime(v)}`;

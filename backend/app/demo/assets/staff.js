@@ -28,6 +28,7 @@ async function api(path, method = "GET", body) {
     method, headers, body: body ? JSON.stringify(body) : undefined,
   });
   const data = response.status === 204 ? null : await response.json();
+  if (response.status === 401) { const error = new Error("Invalid ID or password."); error.status = 401; throw error; }
   if (token !== access) throw new Error("The active workspace changed.");
   if (response.status === 204) return;
   if (!response.ok) {
