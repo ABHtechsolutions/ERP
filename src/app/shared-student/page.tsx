@@ -2,9 +2,10 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { button, Notice } from "@/components/ui";
-import { sharedSignIn, sharedSignOut } from "./actions";
+import { sharedSignOut } from "./actions";
 import { backendRequest, enabled, sessionCookie } from "./backend";
 
+import { SignIn } from "./sign-in";
 import { StudentView, views, viewLink, type View } from "./views";
 
 export default async function SharedStudent({ searchParams }: {
@@ -34,18 +35,5 @@ export default async function SharedStudent({ searchParams }: {
   }
 
   const unavailable = error === "2" || Boolean(token && response?.status !== 401 && error !== "1");
-  return <main className="mx-auto grid min-h-dvh max-w-md content-center gap-5 p-6">
-    <header>
-      <h1 className="text-3xl font-light tracking-tight">Welcome back</h1>
-      <p className="mt-2 text-muted">Sign in with your institution code and your email or roll number.</p>
-    </header>
-    {unavailable && <Notice tone="red" title="Backend unavailable">Try again in a few minutes.</Notice>}
-    {error === "1" && <Notice tone="red" title="Sign-in failed">Check your institution code and Student credentials.</Notice>}
-    <form action={sharedSignIn} className="grid w-full gap-4">
-      <label>Institution code<input className="block w-full rounded border border-line p-2" name="institution" autoComplete="organization" required maxLength={64} /></label>
-      <label>Email or roll number<input className="block w-full rounded border border-line p-2" name="identifier" autoComplete="username" required maxLength={254} /></label>
-      <label>Password<input className="block w-full rounded border border-line p-2" name="password" type="password" autoComplete="current-password" required maxLength={256} /></label>
-      <button className={button.primary}>Sign in</button>
-    </form>
-  </main>;
+  return <SignIn error={error} unavailable={unavailable} />;
 }
