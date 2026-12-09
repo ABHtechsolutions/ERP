@@ -8,3 +8,6 @@ next-env.d.ts
 !.env.example
 .data/
 .DS_Store
+
+# One-time passwords from backend/scripts/import_users.py
+credentials*.csv
