@@ -2604,13 +2604,14 @@ async function staffTasksPanel(role) {
 }
 
 async function teachingFeedbackPanel() {
-  const courses = await api("/teaching-feedback");
+  const [courses, faculty] = await Promise.all([api("/teaching-feedback"), api("/faculty-surveys")]);
   panel.replaceChildren(element("h3", "Teaching feedback"),
     element("p", "Course ratings appear after at least five students respond."));
   if (!courses.length) panel.append(element("p", "No published course offerings."));
-  for (const course of courses) {
+  for (const course of [...courses, ...faculty]) {
     const card = element("article");
-    card.append(element("h4", course.course), element("p", course.term),
+    card.append(element("h4", course.faculty || course.course),
+      element("p", course.faculty ? course.course + " · " + course.term : course.term),
       element("p", course.responses === null ? "Fewer than five responses"
         : Number(course.mean_rating).toFixed(2) + " / 5 from " + course.responses + " responses"));
     panel.append(card);

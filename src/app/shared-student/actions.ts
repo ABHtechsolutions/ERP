@@ -188,10 +188,11 @@ export async function sendStudentMessage(id: string, messageId: string, form: Fo
 }
 
 
-export async function submitTeachingRating(id: string, form: FormData) {
+export async function submitTeachingRating(id: string, faculty: string | null, form: FormData) {
   const rating = Number(field(form, "rating"));
-  if (!recordId(id) || !Number.isInteger(rating) || rating < 1 || rating > 5) {
+  if (!recordId(id) || (faculty !== null && !recordId(faculty)) || !Number.isInteger(rating) || rating < 1 || rating > 5) {
     redirect(sessionPath + "?view=feedback&update=invalid");
   }
-  await studentWrite("/teaching-feedback/" + id, "PUT", { rating }, "feedback");
+  const path = faculty ? "/faculty-surveys/" + id + "/" + faculty : "/teaching-feedback/" + id;
+  await studentWrite(path, "PUT", { rating }, "feedback");
 }

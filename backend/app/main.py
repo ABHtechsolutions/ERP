@@ -828,6 +828,28 @@ def create_app(
             staff_operations.run(connection, "SELECT portal.submit_teaching_feedback(:id,:rating)",
                                  {"id": offering_id, "rating": body.rating})
 
+    @app.get("/api/v1/staff/faculty-surveys")
+    def management_faculty_surveys(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.management_faculty_surveys()")
+
+    @app.get("/api/v1/me/faculty-surveys")
+    def student_faculty_surveys(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return staff_operations.rows(connection, "SELECT * FROM portal.student_faculty_surveys()")
+
+    @app.put("/api/v1/me/faculty-surveys/{offering_id}/{faculty_id}", status_code=204)
+    def submit_faculty_survey(offering_id: UUID, faculty_id: UUID, body: staff_workflows.TeachingRating,
+                              credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            staff_operations.run(connection, "SELECT portal.submit_faculty_survey(:offering,:faculty,:rating)",
+                                 {"offering": offering_id, "faculty": faculty_id, "rating": body.rating})
+
     @app.get("/api/v1/staff/tasks")
     def staff_tasks(credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"

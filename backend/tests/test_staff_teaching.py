@@ -379,6 +379,20 @@ def test_curriculum_attendance_and_course_discussions():
         assert offering_feedback()["responses"] is None
         assert offering_feedback()["mean_rating"] is None
 
+        surveys = "/api/v1/me/faculty-surveys"
+        faculty_report = "/api/v1/staff/faculty-surveys"
+        [survey] = client.get(surveys, headers=student).raise_for_status().json()
+        assert survey["faculty_id"] == str(faculty) and not survey["submitted"]
+        missing = f"{surveys}/{offering}/{uuid4()}"
+        assert client.put(missing, headers=student, json={"rating": 5}).status_code == 404
+        survey_vote = f"{surveys}/{offering}/{faculty}"
+        assert client.put(survey_vote, headers=student, json={"rating": 3}).status_code == 204
+        assert client.put(survey_vote, headers=student, json={"rating": 3}).status_code == 204
+        assert client.put(survey_vote, headers=student, json={"rating": 4}).status_code == 409
+        assert client.get(surveys, headers=student).json()[0]["submitted"]
+        assert client.get(faculty_report, headers=teacher).status_code == 403
+        assert client.get(faculty_report, headers=manager).json()[0]["responses"] is None
+
         with owner.begin() as connection:
             program_id = connection.scalar(text(
                 "SELECT program_id FROM portal.students WHERE (institution_id,user_id)=(:campus,:learner)"
@@ -397,6 +411,12 @@ def test_curriculum_attendance_and_course_discussions():
                 connection.execute(text("""
                     INSERT INTO portal.teaching_feedback VALUES(:campus,:offering,:learner,5)
                 """), params)
+                connection.execute(text("""
+                    INSERT INTO portal.faculty_ratings VALUES(:campus,:offering,:faculty,:learner,4)
+                """), {**params, "faculty": faculty})
+        [faculty_aggregate] = client.get(faculty_report, headers=manager).raise_for_status().json()
+        assert faculty_aggregate["faculty_id"] == str(faculty)
+        assert faculty_aggregate["responses"] == 5 and float(faculty_aggregate["mean_rating"]) == 3.8
         aggregate = offering_feedback()
         assert aggregate["responses"] == 5 and float(aggregate["mean_rating"]) == 4.8
         assert set(aggregate) == {"offering_id", "course", "term", "responses", "mean_rating"}

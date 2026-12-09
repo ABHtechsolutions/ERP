@@ -62,14 +62,16 @@ export async function StudentView({ view, id, lessonId, token, query }: { view: 
   const selected = recordId(id);
   try {
     switch (view) {
-      case "feedback":
+      case "feedback": {
+        const [courses, faculty] = await Promise.all([get("/teaching-feedback"), get("/faculty-surveys")]);
+        const surveys = [...list(courses), ...list(faculty).map(row => ({...row, id: text(row.offering_id) + ":" + text(row.faculty_id)}))];
         return <>
-          <p className="mb-4">Management sees course averages after at least five students respond. Individual ratings stay private.</p>
-          <Rows rows={list(await get("/teaching-feedback"))} render={row => <>
-            <h2 className="font-semibold">{text(row.course)}</h2>
-            <p>{text(row.term)}</p>
+          <p className="mb-4">Management sees average ratings after at least five students respond. Individual ratings stay private.</p>
+          <Rows rows={surveys} render={row => <>
+            <h2 className="font-semibold">{text(row.faculty ?? row.course)}</h2>
+            <p>{row.faculty ? text(row.course) + " · " : ""}{text(row.term)}</p>
             {row.submitted ? <p>Rating submitted</p> :
-              <form className="mt-2 flex gap-2" action={submitTeachingRating.bind(null, text(row.offering_id))}>
+              <form className="mt-2 flex gap-2" action={submitTeachingRating.bind(null, text(row.offering_id), typeof row.faculty_id === "string" ? row.faculty_id : null)}>
                 <label>Teaching rating <select name="rating" defaultValue="" required>
                   <option value="" disabled>Select a rating</option>
                   {[1, 2, 3, 4, 5].map(rating => <option key={rating} value={rating}>{rating} / 5</option>)}
@@ -78,6 +80,7 @@ export async function StudentView({ view, id, lessonId, token, query }: { view: 
               </form>}
           </>} />
         </>;
+      }
       case "library":
         return <LibraryView query={query} data={await get("/library?" + new URLSearchParams({ q: query })) as Parameters<typeof LibraryView>[0]["data"]} />;
       case "placements":
