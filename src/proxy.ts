@@ -7,7 +7,10 @@ const PUBLIC = ["/login", "/forgot-password", "/reset-password", "/auth/callback
 
 export async function proxy(request: NextRequest) {
   if (request.nextUrl.pathname === "/shared-student" || request.nextUrl.pathname.startsWith("/shared-student/")) return NextResponse.next();
-  if (process.env.DATA_SOURCE === "shared") {
+  // The real backend is the default. The old sample/Supabase modes run only when DATA_SOURCE asks for them
+  // (developer and test use) and never on a Vercel production deployment.
+  const legacy = ["sample", "supabase"].includes(process.env.DATA_SOURCE ?? "") && process.env.VERCEL_ENV !== "production";
+  if (!legacy) {
     if (!["GET", "HEAD"].includes(request.method)) return new NextResponse(null, { status: 404 });
     const path = request.nextUrl.pathname;
     if (path.startsWith("/api/") || path.startsWith("/auth/")) return new NextResponse(null, { status: 404 });

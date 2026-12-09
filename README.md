@@ -1,72 +1,30 @@
-# Sample College student portal
+# Student portal
 
-Student-side web app built with Next.js, TypeScript and Tailwind CSS. It runs on sample data with no account, and can be switched to Supabase.
-
-**All names, marks, fees, books, companies and dates are invented sample data.**
+Student-side web app built with Next.js, TypeScript and Tailwind CSS. It reads and writes the real PostgreSQL database through the FastAPI backend in `backend/`. There is no built-in sample data and no public demo login.
 
 ## Requirements
 
-- Node.js 26.4 or later (the current LTS is recommended) and npm
+- Node.js 26.4 or later and npm
+- Python 3.12 or later and PostgreSQL (for the backend)
 - Git
-- Google Chrome, only for `npm run smoke`
-
-The folder that holds this project is named `ERP ` with a space at the end, so keep the quotes in `cd`.
 
 ## Install
 
 ```sh
-cd "/Users/saicharanreddy/Downloads/APPLICATIONS/ERP /student-portal"
 npm install
 ```
 
-Two warnings are expected: ESLint "no longer supported" (see Known limits), and an npm note that the `fsevents` install script was not run.
-
-## Create .env.local
-
-Sample mode needs no settings, so you can skip this. To change settings:
+## Configure
 
 ```sh
 cp .env.example .env.local
 ```
 
-Never commit `.env.local`. Git already ignores it.
+Set `PORTAL_BACKEND_URL` to the backend address (for example `http://127.0.0.1:8000` locally). On Vercel it is injected by the service binding in `vercel.json`. Never commit `.env.local`.
 
-## Set up and seed the database
+## Set up the database and backend
 
-### Sample mode (default)
-
-Nothing to do. The data is created in `.data/` the first time the app runs. Dates are set relative to that day.
-
-```sh
-npm run sample:reset    # start again with fresh data
-```
-
-### Supabase mode
-
-This mode has **not been run against a real Supabase project**. Treat the first run as a test.
-
-1. Create a project at supabase.com.
-2. In **Authentication**, turn off new user sign-ups.
-3. In **Authentication > URL Configuration**, add `http://localhost:3000/auth/callback` to the redirect URLs.
-4. In the **SQL Editor**, run `supabase/migrations/0001_schema.sql`, then `supabase/migrations/0002_storage.sql`.
-5. Fill in `.env.local`:
-
-   ```sh
-   DATA_SOURCE=supabase
-   SESSION_SECRET=     # output of: openssl rand -hex 32
-   SUPABASE_URL=
-   SUPABASE_PUBLISHABLE_KEY=
-   SUPABASE_SECRET_KEY=
-   SEED_PASSWORD=      # at least 8 characters with a letter and a number
-   ```
-
-6. Load the sample students and rows:
-
-   ```sh
-   npm run db:seed
-   ```
-
-To go back to sample mode, set `DATA_SOURCE=sample` and restart.
+Follow `backend/README.md`: create the PostgreSQL roles, set `PORTAL_DATABASE_URL`, `PORTAL_MIGRATION_DATABASE_URL` and `PORTAL_JWT_SECRET`, then run `alembic upgrade head` and start the API. The database starts empty. Real students and staff must be loaded into it; accounts exist only for people you add.
 
 ## Start
 
@@ -74,18 +32,7 @@ To go back to sample mode, set `DATA_SOURCE=sample` and restart.
 npm run dev
 ```
 
-Open http://localhost:3000. The server accepts connections from this computer only.
-
-| College ID | Password | Notes |
-|---|---|---|
-| SC23CS041 | Demo@12345 | Main sample student |
-| SC23CS042 | Demo@12345 | Second student, to check that records stay separate |
-
-In Supabase mode the password is your `SEED_PASSWORD`.
-
-Password reset in sample mode sends no email. The link is printed in the terminal running the app.
-
-Sample mode is for your own computer only. Do not put it on the internet: its passwords are public.
+Open http://localhost:3000 and sign in with an institution code and a real account.
 
 ## Stop
 

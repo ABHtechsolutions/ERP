@@ -13,7 +13,6 @@
     "lint": "eslint .",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
-    "sample:reset": "node scripts/reset-sample.ts",
     "db:generate": "node scripts/generate-sql.ts",
     "db:seed": "node --env-file-if-exists=.env.local scripts/seed-supabase.ts",
     "staff": "node --env-file-if-exists=.env.local scripts/staff.ts",
