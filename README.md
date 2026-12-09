@@ -99,7 +99,7 @@ scripts/            SQL generation, seeding, staff actions, browser test
 tests/
 ```
 
-After changing `src/lib/schema.ts`, run `npm run db:generate` and `npm run sample:reset`.
+After changing `src/lib/schema.ts`, run `npm run db:generate`.
 
 ## Known limits
 
@@ -127,7 +127,6 @@ After changing `src/lib/schema.ts`, run `npm run db:generate` and `npm run sampl
 | `relation "..." does not exist` or `permission denied` | Run both SQL files in the Supabase SQL Editor. |
 | Font download fails | The first `dev` or `build` fetches Inter from Google Fonts. Connect to the internet and retry. |
 | "Too many attempts" at sign-in | Wait 5 minutes or restart the app. |
-| Forgot a changed sample password, or data looks wrong | `npm run sample:reset` |
 | `npm run smoke`: Chrome did not start | `CHROME_PATH="/path/to/chrome" npm run smoke` |
 | `npm run smoke`: pages missing or old | Run `npm run build` first. |
 | `EBADENGINE` warning | Upgrade Node: `brew update && brew upgrade node` |
