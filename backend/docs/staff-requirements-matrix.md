@@ -109,3 +109,18 @@ Migration `0063_staff_reporting` applied successfully on a fresh disposable Post
 | S14 | **Course performance → View students** uses `course-students` for the selected offering and current teaching scope. Attendance, due work, best submitted quiz scores and the latest published marks with known denominators are reported. | Teaching tests verify allocations, Mentor denial for the faculty roster and Student denial for course reporting, and visible published attendance and scores. |
 
 The new quiz and marks indicators flag scores below 40% for review. The quiz indicator uses the best submitted attempt per published quiz. The marks indicator uses the latest published result version and skips marks without a usable denominator. Mentors see fee flags without amounts or payment records. Migration `0064_student_reporting` and all 34 Staff and Student integration tests passed with disposable synthetic PostgreSQL.
+
+### Integration branch release follow-up
+
+| Area | Verified in this increment | Open acceptance or external dependency |
+|---|---|---|
+| Staff access | Existing recovery and role regression suite passed | Institution OIDC configuration and verified linking policy; production SMTP; configurable action permissions |
+| Management | Existing institutional analytics and drill-downs export CSV, PDF and XLSX from the same scoped source. Integration tests check PDF content, Excel text handling and role denial. | Faculty workload and feedback reports; task assignment; browser download acceptance |
+| Teaching and mentoring | Existing synthetic teaching and mentoring suite passed | Faculty interventions, configurable thresholds, background quiz/marks alert delivery, remaining HOD and grading rules |
+| Admissions | Existing synthetic acceptance and enrollment regression passed | Live calendar and mail; remaining funnel paths and enrollment prerequisite messaging |
+| Finance | Existing synthetic fee workflows passed | Selected payment gateway, sandbox credentials, signed provider events, and external reminder policy |
+| Academic administration and operations | Existing synthetic operations suite passed | Batch/section administration, expanded Staff directory and escalation |
+| Communications and audit | Existing scope and notice regression passed | Department and batch audiences, external providers, audit scope and institution retention policy |
+| Launch | Fresh disposable PostgreSQL migrated to 0066. 35 backend tests, 43 frontend tests, type checks and production build passed. | Target deployment, pilot roster and grants, HTTPS, monitoring, job ownership and restore drill |
+
+Management exports use the existing audited analytics route with the optional format query parameter. No schema change is needed for these formats.

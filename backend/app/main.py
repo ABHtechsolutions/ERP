@@ -2110,10 +2110,11 @@ def create_app(
 
     @app.get("/api/v1/staff/management/analytics/{topic}/export")
     def export_management_report(topic: management_analytics.Topic, credentials: Bearer,
-                                 group: Annotated[str | None, Query(min_length=1, max_length=64)] = None):
+                                 group: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+                                 format: management_analytics.ExportFormat = "csv"):
         with engine.begin() as connection:
             active_staff(connection, credentials, ("management",))
-            report = management_analytics.export(connection, topic, group)
+            report = management_analytics.export(connection, topic, group, format)
             connection.execute(text("SELECT portal.audit_staff_report_access('management_analytics',NULL)"))
             return report
 

@@ -1,10 +1,11 @@
 import csv
 import os
 import secrets
-from io import StringIO
+from io import BytesIO, StringIO
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 from sqlalchemy import create_engine, text
 
 from app.main import create_app
@@ -229,6 +230,17 @@ def test_curriculum_attendance_and_course_discussions():
         assert client.get(analytics + "/students", headers=manager, params={"group": "' OR 1=1"}).json()["items"] == []
         assert client.get(analytics + "/staffing", headers=manager, params={"group": "professor"}).status_code == 422
         assert client.get(analytics + "/students/export", headers=manager).text.splitlines()[1].startswith("'=1+1")
+        export_path = analytics + "/students/export"
+        assert client.get(export_path, headers=teacher, params={"format": "xlsx"}).status_code == 403
+        excel = client.get(export_path, headers=manager, params={"format": "xlsx"}).raise_for_status()
+        workbook = load_workbook(BytesIO(excel.content), read_only=True)
+        try:
+            assert workbook.active["A2"].value.startswith("=1+1")
+            assert workbook.active["A2"].data_type == "s"
+        finally:
+            workbook.close()
+        pdf = client.get(export_path, headers=manager, params={"format": "pdf"}).raise_for_status()
+        assert pdf.content.startswith(b"%PDF-") and b"Students by program" in pdf.content
         teaching_groups = client.get(analytics + "/teaching", headers=manager, params={"group": str(dept)}).json()
         assert sum(row["metrics"]["published_offerings"] for row in teaching_groups["items"]) >= 1
         fee_report = reports["fees"]

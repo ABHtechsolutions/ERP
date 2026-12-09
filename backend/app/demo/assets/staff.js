@@ -1917,7 +1917,12 @@ async function managementReport(topic, group = null, selectedLabel = null, offse
   const view = await api(path + "?" + params);
   panel.replaceChildren(element("h3", view.title),
     button("All reports", managementAnalyticsPanel),
-    button("Export CSV", () => downloadStaffFile(path + "/export?" + exportParams, "management-" + topic + ".csv")));
+    ...[["CSV", "csv"], ["PDF", "pdf"], ["Excel", "xlsx"]].map(([label, format]) =>
+      button("Export " + label, () => {
+        const query = new URLSearchParams(exportParams);
+        query.set("format", format);
+        return downloadStaffFile(path + "/export?" + query, "management-" + topic + "." + format);
+      })));
   if (group !== null) panel.append(button("Back to breakdown", () => managementReport(topic)),
     element("h4", selectedLabel));
   if (!view.items.length) {
