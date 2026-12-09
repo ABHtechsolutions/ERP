@@ -13,16 +13,16 @@ from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Path as ApiPath, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import Connection, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.core.database import make_engine, set_identity
 from app.core.pdf import text_pdf
-from app.modules import staff_reporting, student_campus
+from app.modules import staff_action_policy, staff_oidc, staff_reporting, student_campus
 from app.modules import academic_records, account_setup, admissions, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, management_analytics, notifications, quizzes, staff, staff_accounts, staff_exams, staff_finance, staff_marks, staff_mfa, staff_operations, staff_teaching, staff_workflows, student_documents, student_services, students, support
 
 bearer = HTTPBearer(auto_error=False)
@@ -207,6 +207,45 @@ def create_app(
             raise HTTPException(412, "Set up your authenticator before opening Staff tools.")
         return identity
 
+    oidc_provider = staff_oidc.Provider.configured() if limited_launch else None
+
+    @app.get("/api/v1/staff/auth/oidc")
+    def staff_oidc_status(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return {"institution": oidc_provider.institution if oidc_provider else None}
+
+    @app.get("/api/v1/staff/auth/oidc/start")
+    def staff_oidc_start():
+        if oidc_provider is None:
+            raise HTTPException(404, "Staff SSO is unavailable")
+        location, cookie = staff_oidc.start(oidc_provider, secret)
+        response = RedirectResponse(location, status_code=303, headers={"Cache-Control": "no-store"})
+        response.set_cookie(staff_oidc.STATE_COOKIE, cookie, max_age=300, secure=True, httponly=True, samesite="lax")
+        response.delete_cookie(staff_oidc.GRANT_COOKIE, secure=True, httponly=True)
+        return response
+
+    @app.get(staff_oidc.CALLBACK)
+    def staff_oidc_callback(request: Request, code: Annotated[str, Query(max_length=4096)],
+                            state: Annotated[str, Query(max_length=64)]):
+        if oidc_provider is None:
+            raise HTTPException(404, "Staff SSO is unavailable")
+        grant = staff_oidc.callback(engine, oidc_provider, secret, request.cookies.get(staff_oidc.STATE_COOKIE), code, state)
+        response = RedirectResponse("/demo/staff?sso=1", status_code=303, headers={
+            "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+        })
+        response.delete_cookie(staff_oidc.STATE_COOKIE, secure=True, httponly=True)
+        response.set_cookie(staff_oidc.GRANT_COOKIE, grant, max_age=180, secure=True, httponly=True, samesite="strict")
+        return response
+
+    @app.post("/api/v1/staff/auth/oidc/finish", response_model=auth.Tokens)
+    def staff_oidc_finish(body: staff_oidc.Finish, request: Request, response: Response):
+        if oidc_provider is None:
+            raise HTTPException(404, "Staff SSO is unavailable")
+        response.headers["Cache-Control"] = "no-store"
+        tokens = staff_oidc.finish(engine, oidc_provider, secret, request.cookies.get(staff_oidc.GRANT_COOKIE), body.factor)
+        response.delete_cookie(staff_oidc.GRANT_COOKIE, secure=True, httponly=True)
+        return tokens
+
     @app.post("/api/v1/staff/auth/login", response_model=auth.Tokens)
     def staff_login(body: auth.StaffLogin, request: Request, response: Response):
         response.headers["Cache-Control"] = "no-store"
@@ -272,13 +311,20 @@ def create_app(
             return staff.dashboard(connection, staff_identity(connection, credentials))
 
     def active_staff(connection: Connection, credentials: HTTPAuthorizationCredentials | None,
-                     allowed: tuple[str, ...] = ()) -> staff.Role:
+                     allowed: tuple[str, ...] = (), *, capability: str | None = None) -> staff.Role:
         role = staff.activate(connection, staff_identity(connection, credentials))
         if allowed and role.code not in allowed:
             raise HTTPException(403, "This action is unavailable for the active role")
+        require_staff_action(connection, capability)
         return role
 
-    def teaching_access(connection: Connection, credentials: HTTPAuthorizationCredentials | None) -> None:
+    def require_staff_action(connection: Connection, capability: str | None) -> None:
+        if capability and not connection.scalar(text("SELECT portal.staff_action_allowed(:capability)"),
+                                                {"capability": capability}):
+            raise HTTPException(403, "This action is restricted by institution policy")
+
+    def teaching_access(connection: Connection, credentials: HTTPAuthorizationCredentials | None,
+                        *, capability: str | None = None) -> None:
         try:
             identity = staff_identity(connection, credentials)
         except HTTPException as error:
@@ -293,8 +339,10 @@ def create_app(
         role = staff.activate(connection, identity)
         if role.code not in ("professor", "assistant_professor"):
             raise HTTPException(403, "Select an authorized teaching role")
+        require_staff_action(connection, capability)
 
-    def finance_access(connection: Connection, credentials: HTTPAuthorizationCredentials | None) -> None:
+    def finance_access(connection: Connection, credentials: HTTPAuthorizationCredentials | None,
+                        *, capability: str | None = None) -> None:
         try:
             identity = staff_identity(connection, credentials)
         except HTTPException as error:
@@ -306,6 +354,7 @@ def create_app(
             return
         if staff.activate(connection, identity).code != "finance":
             raise HTTPException(403, "Select the Finance role")
+        require_staff_action(connection, capability)
 
     @app.get("/api/v1/staff/approvals")
     def approval_queue(credentials: Bearer, response: Response):
@@ -323,7 +372,7 @@ def create_app(
     @app.put("/api/v1/staff/approvals/{approval_id}/decision", status_code=204)
     def approval_decision(approval_id: UUID, body: staff_workflows.ApprovalDecision, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management",))
+            active_staff(connection, credentials, ("management",), capability="approval_decisions")
             staff_workflows.decide(connection, approval_id, body)
 
     @app.get("/api/v1/staff/notifications")
@@ -352,7 +401,7 @@ def create_app(
     @app.get("/api/v1/staff/targeted-notices/export")
     def export_targeted_notice_report(credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management", "mentor", "professor", "assistant_professor"))
+            active_staff(connection, credentials, ("management", "mentor", "professor", "assistant_professor"), capability="report_export")
             rows = staff_operations.rows(connection, "SELECT * FROM portal.export_targeted_notice_report()")
         fields = ("id", "title", "audience", "published_at", "recipients", "delivered", "read_count")
         output = StringIO(newline="")
@@ -364,21 +413,32 @@ def create_app(
         return Response(output.getvalue(), media_type="text/csv", headers={"Cache-Control": "no-store",
                         "Content-Disposition": 'attachment; filename="notice-delivery.csv"'})
 
+    @app.get("/api/v1/staff/targeted-notices/batches")
+    def targeted_notice_batches(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return staff_operations.rows(connection, """
+                SELECT program_id,program,semester FROM portal.management_student_batches()
+                ORDER BY program,semester,program_id
+            """)
+
     def send_targeted_notice(connection: Connection, body: staff_workflows.TargetedNotice, document: bytes | None):
         staff_operations.run(connection, """
-            SELECT portal.publish_notice_with_pdf(:id,:audience_code,:scope_id,:subject,:message,:schedule,:document,false)
+            SELECT portal.publish_targeted_notice_with_pdf(
+                :id,:audience_code,:scope_id,:subject,:message,:schedule,:document,CAST(:semester AS smallint))
         """, {**body.model_dump(exclude={"attachment"}), "document": document})
 
     @app.post("/api/v1/staff/targeted-notices", status_code=204)
     def publish_targeted_notice(body: staff_workflows.TargetedNotice, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management", "mentor", "professor", "assistant_professor"))
+            active_staff(connection, credentials, ("management", "mentor", "professor", "assistant_professor"), capability="targeted_notices")
             send_targeted_notice(connection, body, staff_workflows.notice_pdf(body.attachment))
 
     @app.post("/api/v1/staff/targeted-notices/bulk", status_code=204)
     def publish_targeted_notices(body: staff_workflows.TargetedNoticeBatch, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management", "professor", "assistant_professor"))
+            active_staff(connection, credentials, ("management", "professor", "assistant_professor"), capability="targeted_notices")
             document = staff_workflows.notice_pdf(body.attachment)
             for notice in sorted(body.notices, key=lambda item: item.id):
                 send_targeted_notice(connection, notice, document)
@@ -420,7 +480,7 @@ def create_app(
                                    q: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
                                    offset: Annotated[int, Query(ge=0)] = 0):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management",))
+            active_staff(connection, credentials, ("management",), capability="report_export")
             events = staff_workflows.audit(connection, q, offset)
             connection.execute(text("SELECT portal.audit_staff_report_access('audit_summary',NULL)"))
         output = StringIO(newline="")
@@ -465,7 +525,7 @@ def create_app(
     def register_guardian_authorization(student_id: UUID, body: staff_workflows.GuardianAuthorization,
                                         credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management",))
+            active_staff(connection, credentials, ("management",), capability="guardian_policy")
             staff_workflows.require_ok(connection.scalar(text("""
                 SELECT portal.manage_guardian_authorization(:student,:reference,:channel,:email,:expires_at,false)
             """), {"student": student_id, **body.model_dump()}))
@@ -474,7 +534,7 @@ def create_app(
     def revoke_guardian_authorization(student_id: UUID, body: staff_workflows.GuardianAuthorizationRevocation,
                                       credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management",))
+            active_staff(connection, credentials, ("management",), capability="guardian_policy")
             staff_workflows.require_ok(connection.scalar(text("""
                 SELECT portal.manage_guardian_authorization(:student,:reference,NULL,NULL,NULL,true)
             """), {"student": student_id, **body.model_dump()}))
@@ -483,7 +543,7 @@ def create_app(
     def staff_schedule_guardian_followup(student_id: UUID, body: staff_workflows.GuardianFollowup,
                                          credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("mentor",))
+            active_staff(connection, credentials, ("mentor",), capability="mentoring")
             outcome = connection.scalar(text(
                 "SELECT portal.schedule_guardian_followup(:id,:student,:note,:follow_up_at,:channel,:authorization_reference)"
             ), {"student": student_id, **body.model_dump()})
@@ -502,7 +562,7 @@ def create_app(
     @app.put("/api/v1/staff/management/mentor-policy", status_code=204)
     def save_mentor_risk_policy(body: staff_operations.MentorRiskPolicy, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management",))
+            active_staff(connection, credentials, ("management",), capability="guardian_policy")
             if not connection.scalar(text("SELECT portal.set_mentor_risk_policy(:threshold)"),
                                      {"threshold": body.overdue_threshold}):
                 raise HTTPException(403, "Management role is required")
@@ -517,13 +577,13 @@ def create_app(
     @app.post("/api/v1/staff/mentees/{student_id}/cases", status_code=204)
     def staff_save_case(student_id: UUID, body: staff_workflows.MentorCase, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("mentor",))
+            active_staff(connection, credentials, ("mentor",), capability="mentoring")
             staff_workflows.save_case(connection, student_id, body)
 
     @app.put("/api/v1/staff/mentor-cases/{case_id}/resolve", status_code=204)
     def staff_resolve_case(case_id: UUID, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("mentor",))
+            active_staff(connection, credentials, ("mentor",), capability="mentoring")
             staff_workflows.resolve_case(connection, case_id)
 
     @app.get("/api/v1/staff/support")
@@ -552,7 +612,7 @@ def create_app(
             raise HTTPException(422, "Select a Staff ticket action")
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("support",))
+            active_staff(connection, credentials, ("support",), capability="support")
             staff_workflows.require_support_ticket(connection, ticket_id, lock=True)
             return support.apply_action(connection, ticket_id, body)
 
@@ -578,7 +638,7 @@ def create_app(
     @app.put("/api/v1/staff/admissions/public-routes/{program_id}", status_code=204)
     def configure_public_admission(program_id: UUID, body: admissions.PublicRoute, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management",))
+            active_staff(connection, credentials, ("management",), capability="admissions")
             staff_operations.run(connection, "SELECT portal.set_public_admission_route(:program,:counselor_id,:enabled)",
                                  {"program": program_id, **body.model_dump()})
 
@@ -593,7 +653,7 @@ def create_app(
     @app.post("/api/v1/staff/admissions/{admission_id}/communications", status_code=204)
     def log_applicant_contact(admission_id: UUID, body: admissions.ApplicantContact, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("admissions",))
+            active_staff(connection, credentials, ("admissions",), capability="admissions")
             staff_operations.run(connection, "SELECT portal.log_admission_contact(:target,:id,:method,:details)",
                                  {"target": admission_id, **body.model_dump()})
 
@@ -631,7 +691,7 @@ def create_app(
     @app.put("/api/v1/staff/admissions/{admission_id}/interview", status_code=204)
     def schedule_admission_interview(admission_id: UUID, body: admissions.Interview, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("admissions",))
+            active_staff(connection, credentials, ("admissions",), capability="admissions")
             staff_operations.run(connection,
                 "SELECT portal.schedule_admission_interview(:id,:starts_at,:ends_at,:location)",
                 {"id": admission_id, **body.model_dump()})
@@ -672,19 +732,19 @@ def create_app(
     @app.post("/api/v1/staff/admissions", status_code=204)
     def create_admission(body: admissions.Lead, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("admissions", "management"))
+            active_staff(connection, credentials, ("admissions", "management"), capability="admissions")
             admissions.create(connection, body)
 
     @app.put("/api/v1/staff/admissions/{admission_id}/counselor", status_code=204)
     def assign_admission(admission_id: UUID, body: admissions.CounselorAssignment, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management",))
+            active_staff(connection, credentials, ("management",), capability="admissions")
             admissions.assign(connection, admission_id, body.counselor_id)
 
     @app.put("/api/v1/staff/admissions/{admission_id}/stage", status_code=204)
     def advance_admission(admission_id: UUID, body: admissions.Transition, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("admissions", "management"))
+            active_staff(connection, credentials, ("admissions", "management"), capability="admissions")
             admissions.advance(connection, admission_id, body)
 
     @app.get("/api/v1/staff/admissions/{admission_id}/documents")
@@ -707,7 +767,7 @@ def create_app(
 
         def save():
             with engine.begin() as connection:
-                active_staff(connection, credentials, ("admissions",))
+                active_staff(connection, credentials, ("admissions",), capability="admissions")
                 admissions.add_document(connection, admission_id, document_id, kind, data)
 
         await run_in_threadpool(save)
@@ -725,21 +785,21 @@ def create_app(
     def review_admission_document(admission_id: UUID, document_id: UUID,
                                   body: admissions.DocumentReview, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("admissions",))
+            active_staff(connection, credentials, ("admissions",), capability="admissions")
             admissions.review_document(connection, admission_id, document_id, body.state)
 
     @app.put("/api/v1/staff/admissions/{admission_id}/offer", response_model=admissions.TokenGrant)
     def prepare_offer(admission_id: UUID, body: admissions.Offer, credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("admissions",))
+            active_staff(connection, credentials, ("admissions",), capability="admissions")
             return admissions.offer(connection, admission_id, body)
 
     @app.put("/api/v1/staff/admissions/{admission_id}/status-code", response_model=admissions.TokenGrant)
     def grant_admission_status(admission_id: UUID, credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("admissions",))
+            active_staff(connection, credentials, ("admissions",), capability="admissions")
             return admissions.grant_status_access(connection, admission_id)
 
     @app.post("/api/v1/admissions/{admission_id}/status")
@@ -769,7 +829,7 @@ def create_app(
 
         def save():
             with engine.begin() as connection:
-                active_staff(connection, credentials, ("finance",))
+                active_staff(connection, credentials, ("finance",), capability="admissions")
                 admissions.add_transfer(connection, admission_id, payment_id, data)
 
         await run_in_threadpool(save)
@@ -778,7 +838,7 @@ def create_app(
     def enroll_admission(admission_id: UUID, credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("admissions",))
+            active_staff(connection, credentials, ("admissions",), capability="admissions")
             return admissions.enroll(connection, admission_id)
 
     @app.post("/api/v1/admissions/{admission_id}/claim", status_code=204)
@@ -790,8 +850,138 @@ def create_app(
     def configure_admission_offering(program_id: UUID, offering_id: UUID, body: admissions.Offering,
                                      credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("academic_coordinator",))
+            active_staff(connection, credentials, ("academic_coordinator",), capability="admissions")
             admissions.set_offering(connection, program_id, offering_id, body.enabled)
+
+    @app.get("/api/v1/staff/teaching-feedback")
+    def management_teaching_feedback(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.management_teaching_feedback()")
+
+    @app.get("/api/v1/me/teaching-feedback")
+    def student_teaching_feedback(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return staff_operations.rows(connection, "SELECT * FROM portal.student_teaching_feedback()")
+
+    @app.put("/api/v1/me/teaching-feedback/{offering_id}", status_code=204)
+    def submit_teaching_feedback(offering_id: UUID, body: staff_workflows.TeachingRating, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            staff_operations.run(connection, "SELECT portal.submit_teaching_feedback(:id,:rating)",
+                                 {"id": offering_id, "rating": body.rating})
+
+    @app.get("/api/v1/staff/faculty-surveys")
+    def management_faculty_surveys(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.management_faculty_surveys()")
+
+    @app.get("/api/v1/me/faculty-surveys")
+    def student_faculty_surveys(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return staff_operations.rows(connection, "SELECT * FROM portal.student_faculty_surveys()")
+
+    @app.put("/api/v1/me/faculty-surveys/{offering_id}/{faculty_id}", status_code=204)
+    def submit_faculty_survey(offering_id: UUID, faculty_id: UUID, body: staff_workflows.TeachingRating,
+                              credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            staff_operations.run(connection, "SELECT portal.submit_faculty_survey(:offering,:faculty,:rating)",
+                                 {"offering": offering_id, "faculty": faculty_id, "rating": body.rating})
+
+    @app.get("/api/v1/staff/faculty-templates")
+    def management_faculty_templates(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.management_faculty_templates()")
+
+    @app.post("/api/v1/staff/faculty-templates", status_code=204)
+    def publish_faculty_template(body: staff_workflows.FacultyTemplate, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",), capability="management_feedback")
+            staff_operations.run(connection, """
+                SELECT portal.publish_faculty_template(:id,:offering,:instructor,:heading,:prompts,:closes)
+            """, body.model_dump())
+
+    @app.get("/api/v1/me/faculty-templates")
+    def student_faculty_templates(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return staff_operations.rows(connection, "SELECT * FROM portal.student_faculty_templates()")
+
+    @app.put("/api/v1/me/faculty-templates/{template_id}", status_code=204)
+    def answer_faculty_template(template_id: UUID, body: staff_workflows.FacultyTemplateAnswers, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            staff_operations.run(connection, "SELECT portal.submit_faculty_template(:id,:scores)",
+                                 {"id": template_id, "scores": body.scores})
+
+    @app.get("/api/v1/staff/tasks")
+    def staff_tasks(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials)
+            return staff_operations.rows(connection, "SELECT * FROM portal.staff_tasks()")
+
+    @app.get("/api/v1/staff/tasks/assignees")
+    def staff_task_assignees(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.staff_task_assignees()")
+
+    @app.post("/api/v1/staff/tasks", status_code=204)
+    def assign_staff_task(body: staff_workflows.StaffTask, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",), capability="management_tasks")
+            staff_operations.run(connection, "SELECT portal.assign_staff_task(:id,:recipient,:subject,:body,:deadline)",
+                                 body.model_dump())
+
+    @app.put("/api/v1/staff/tasks/{task_id}/complete", status_code=204)
+    def complete_staff_task(task_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials)
+            staff_operations.run(connection, "SELECT portal.complete_staff_task(:id)", {"id": task_id})
+
+    @app.get("/api/v1/staff/action-policy")
+    def staff_action_settings(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.staff_action_requests()")
+
+    @app.get("/api/v1/staff/action-policy/catalog")
+    def staff_action_catalog(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+        return [{"id": key, "label": label, "roles": roles}
+                for key, (label, roles) in staff_action_policy.CATALOG.items()]
+
+    @app.post("/api/v1/staff/action-policy", status_code=204)
+    def request_staff_action(body: staff_action_policy.PolicyRequest, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            if not connection.scalar(text("SELECT portal.request_staff_action(:id,:role,:capability,:blocked,:reason)"),
+                                     body.model_dump()):
+                raise HTTPException(409, "A request already exists for this action and role")
+
+    @app.put("/api/v1/staff/action-policy/{policy_id}/decision", status_code=204)
+    def decide_staff_action(policy_id: UUID, body: staff_action_policy.PolicyDecision, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            if not connection.scalar(text("SELECT portal.decide_staff_action(:id,:approve,:note)"),
+                                     {"id": policy_id, **body.model_dump()}):
+                raise HTTPException(409, "An independent Management reviewer must decide a pending request")
 
     @app.get("/api/v1/staff/privileged-roles")
     def privileged_role_queue(credentials: Bearer, response: Response):
@@ -815,17 +1005,28 @@ def create_app(
                                  {"id": request_id, **body.model_dump()})
 
     @app.get("/api/v1/staff/accounts")
-    def staff_directory(credentials: Bearer, response: Response):
+    def staff_directory(credentials: Bearer, response: Response,
+                        q: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
+                        role: Annotated[str | None, Query(min_length=1, max_length=32)] = None,
+                        status: Literal["active", "invited", "awaiting_activation", "inactive"] | None = None,
+                        department: UUID | None = None,
+                        offset: Annotated[int, Query(ge=0)] = 0,
+                        limit: Annotated[int, Query(ge=1, le=200)] = 200):
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
             active_staff(connection, credentials, ("user_admin",))
-            return staff_accounts.directory(connection)
+            rows = staff_operations.rows(connection, """
+                SELECT * FROM portal.search_staff_directory(:query,:role,:status,:department,:size,:offset)
+            """, {"query": q, "role": role, "status": status, "department": department,
+                   "size": limit + 1, "offset": offset})
+        response.headers["X-Has-More"] = str(len(rows) > limit).lower()
+        return rows[:limit]
 
     @app.put("/api/v1/staff/invitations", response_model=staff_accounts.StaffInvitationGrant)
     def staff_invite(body: staff_accounts.Invitation, credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("user_admin",))
+            active_staff(connection, credentials, ("user_admin",), capability="staff_invitation")
             grant = staff_accounts.invite(connection, body)
         return grant.model_copy(update={"emailed": staff_accounts.deliver_invitation(grant, body.email, demo_enabled)})
 
@@ -837,13 +1038,13 @@ def create_app(
     @app.put("/api/v1/staff/accounts/{user_id}/status", status_code=204)
     def staff_account_status(user_id: UUID, body: staff_accounts.AccountStatus, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("user_admin",))
+            active_staff(connection, credentials, ("user_admin",), capability="staff_accounts")
             staff_accounts.set_status(connection, user_id, body.enabled)
 
     @app.put("/api/v1/staff/accounts/{user_id}/roles", status_code=204)
     def staff_account_role(user_id: UUID, body: staff_accounts.RoleStatus, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("user_admin",))
+            active_staff(connection, credentials, ("user_admin",), capability="staff_accounts")
             staff_accounts.set_role(connection, user_id, body)
 
     @app.get("/api/v1/staff/hr/employees")
@@ -853,11 +1054,32 @@ def create_app(
             active_staff(connection, credentials, ("hr",))
             return staff_operations.rows(connection, "SELECT * FROM portal.hr_staff_directory()")
 
+    @app.get("/api/v1/staff/hod/department-students")
+    def hod_department_students(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("hod",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.hod_department_roster()")
+
+    @app.get("/api/v1/staff/management/hod-leave")
+    def hod_leave_delegations(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.hod_leave_departments()")
+
+    @app.put("/api/v1/staff/management/hod-leave/{department}", status_code=204)
+    def change_hod_leave_delegation(department: UUID, body: staff_accounts.AccountStatus, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",), capability="approval_decisions")
+            staff_operations.run(connection, "SELECT portal.set_hod_leave_delegation(:department,:enabled)",
+                                 {"department": department, "enabled": body.enabled})
+
     @app.get("/api/v1/staff/hr/leave")
     def hr_leave(credentials: Bearer, response: Response, for_review: bool = False):
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("hr",) if for_review else ())
+            active_staff(connection, credentials, ("hr", "hod") if for_review else ())
             return staff_operations.rows(connection, "SELECT * FROM portal.staff_leave_list(:review)",
                                          {"review": for_review})
 
@@ -872,7 +1094,7 @@ def create_app(
     def save_leave_calendar(year: Annotated[int, ApiPath(ge=2000,le=2100)], body: staff_operations.LeaveCalendar,
                             credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("hr",))
+            active_staff(connection, credentials, ("hr",), capability="staff_leave")
             staff_operations.run(connection, "SELECT portal.set_staff_leave_calendar(:year,:days,:holidays)",
                                  {"year": year, "days": sorted(body.weekdays), "holidays": sorted(body.holidays)})
 
@@ -880,7 +1102,7 @@ def create_app(
     def save_leave_carryover(year: Annotated[int, ApiPath(ge=2000,le=2100)], body: staff_operations.LeaveCarryover,
                              credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("hr",))
+            active_staff(connection, credentials, ("hr",), capability="staff_leave")
             staff_operations.run(connection, "SELECT portal.set_leave_carryover(:year,:maximum,:expiry)",
                                  {"year": year, **body.model_dump()})
 
@@ -896,7 +1118,7 @@ def create_app(
     @app.post("/api/v1/staff/hr/leave-balances", status_code=204)
     def adjust_staff_leave_balance(body: staff_operations.LeaveBalanceAdjustment, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("hr",))
+            active_staff(connection, credentials, ("hr",), capability="staff_leave")
             staff_operations.run(connection, """
                 SELECT portal.adjust_staff_leave_balance(:id,:employee,:year_no,:category,:change_days,:explanation)
             """, body.model_dump())
@@ -911,7 +1133,8 @@ def create_app(
     @app.put("/api/v1/staff/hr/leave/{leave_id}/decision", status_code=204)
     def decide_staff_leave(leave_id: UUID, body: staff_operations.StaffLeaveDecision, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, () if body.outcome == "withdrawn" else ("hr",))
+            active_staff(connection, credentials, () if body.outcome == "withdrawn" else ("hr", "hod"),
+                         capability=None if body.outcome == "withdrawn" else "staff_leave")
             staff_operations.run(connection, "SELECT portal.decide_staff_leave(:id,:outcome,:reason)",
                                  {"id": leave_id, **body.model_dump()})
 
@@ -927,7 +1150,7 @@ def create_app(
         if period.day != 1:
             raise HTTPException(422, "Choose the first day of the payroll month")
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("hr", "management"))
+            active_staff(connection, credentials, ("hr", "management"), capability="report_export")
             rows = staff_operations.rows(connection, "SELECT * FROM portal.approved_payroll_export(:period)",
                                          {"period": period})
         output = StringIO(newline="")
@@ -943,7 +1166,7 @@ def create_app(
     @app.post("/api/v1/staff/hr/payroll", status_code=204)
     def create_payroll_input(body: staff_operations.PayrollInputCreate, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("hr",))
+            active_staff(connection, credentials, ("hr",), capability="payroll")
             staff_operations.run(connection, """
                 SELECT portal.create_payroll_input(:id,:employee_id,:period,:kind,:amount_paise,:note,:leave_id)
             """, body.model_dump())
@@ -951,7 +1174,7 @@ def create_app(
     @app.put("/api/v1/staff/hr/payroll/{input_id}/decision", status_code=204)
     def review_payroll_input(input_id: UUID, body: staff_operations.PayrollInputReview, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management",))
+            active_staff(connection, credentials, ("management",), capability="payroll")
             staff_operations.run(connection, "SELECT portal.review_payroll_input(:id,:outcome,:reason)",
                                  {"id": input_id, **body.model_dump()})
 
@@ -965,7 +1188,7 @@ def create_app(
     @app.put("/api/v1/staff/logistics/resources/{resource_id}", status_code=204)
     def save_logistics_resource(resource_id: UUID, body: staff_operations.LogisticsResource, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("hostel_transport",))
+            active_staff(connection, credentials, ("hostel_transport",), capability="logistics")
             staff_operations.run(connection, """
                 SELECT portal.save_logistics_resource(:id,:kind,:code,:title,:stops,:capacity,:fee_paise,:active)
             """, {"id": resource_id, **body.model_dump()})
@@ -983,7 +1206,7 @@ def create_app(
     @app.put("/api/v1/staff/logistics/resources/{resource_id}/fee-rule", status_code=204)
     def save_logistics_fee_rule(resource_id: UUID, body: staff_operations.LogisticsFeeRule, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management",))
+            active_staff(connection, credentials, ("management",), capability="logistics")
             staff_operations.run(connection, "SELECT portal.set_logistics_fee_rule(:id,:mode,:fee_paise,:due_offset)",
                                  {"id": resource_id, **body.model_dump()})
 
@@ -998,7 +1221,7 @@ def create_app(
     @app.put("/api/v1/staff/logistics/resources/{resource_id}/stop-prices", status_code=204)
     def save_transport_stop_price(resource_id: UUID, body: staff_operations.TransportStopPrice, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management",))
+            active_staff(connection, credentials, ("management",), capability="logistics")
             staff_operations.run(connection, "SELECT portal.set_transport_stop_price(:id,:stop,:fee_paise)",
                                  {"id": resource_id, **body.model_dump()})
 
@@ -1021,7 +1244,7 @@ def create_app(
     @app.post("/api/v1/staff/logistics/allocations", status_code=204)
     def allocate_logistics(body: staff_operations.LogisticsBooking, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("hostel_transport",))
+            active_staff(connection, credentials, ("hostel_transport",), capability="logistics")
             staff_operations.run(connection, """
                 SELECT portal.allocate_logistics(:id,:resource_id,:student_id,:start_on,:end_on,:pickup_stop)
             """, body.model_dump())
@@ -1029,7 +1252,7 @@ def create_app(
     @app.put("/api/v1/staff/logistics/allocations/{allocation_id}/release", status_code=204)
     def release_logistics(allocation_id: UUID, body: staff_operations.LogisticsRelease, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("hostel_transport",))
+            active_staff(connection, credentials, ("hostel_transport",), capability="logistics")
             staff_operations.run(connection, "SELECT portal.release_logistics(:id,:end_on)",
                                  {"id": allocation_id, "end_on": body.end_on})
 
@@ -1059,7 +1282,7 @@ def create_app(
     def allocate_faculty(offering_id: UUID, binding_id: UUID,
                          body: staff_operations.FacultyAllocation, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("academic_coordinator",))
+            active_staff(connection, credentials, ("academic_coordinator",), capability="academic_coordination")
             staff_operations.run(connection, "SELECT portal.set_faculty_allocation(:offering,:binding,:enabled)",
                                  {"offering": offering_id, "binding": binding_id, "enabled": body.enabled})
 
@@ -1075,7 +1298,7 @@ def create_app(
     def save_coordinator_class(offering_id: UUID, class_id: UUID,
                                body: staff_operations.CoordinatedClass, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("academic_coordinator",))
+            active_staff(connection, credentials, ("academic_coordinator",), capability="academic_coordination")
             staff_operations.run(connection, """
              SELECT portal.save_coordinator_class(:id,:offering,:title,:starts_at,:ends_at,:classroom,
                                                   :instructor_binding_id,:live_url,:status,:published)
@@ -1307,7 +1530,7 @@ def create_app(
     @app.post(review_path + "/{receipt_id}", status_code=204)
     def record_assignment_review(receipt_id: UUID, body: assignments.ReviewInput, credentials: Bearer):
         with engine.begin() as connection:
-            teaching_access(connection, credentials)
+            teaching_access(connection, credentials, capability="teaching_assessments")
             assignments.record_review(connection, receipt_id, body)
 
     @app.get("/api/v1/staff/assessments")
@@ -1323,31 +1546,31 @@ def create_app(
     @app.put("/api/v1/staff/quizzes/{quiz_id}", status_code=204)
     def save_quiz(quiz_id: UUID, body: assessment_authoring.QuizDraft, credentials: Bearer):
         with engine.begin() as connection:
-            teaching_access(connection, credentials)
+            teaching_access(connection, credentials, capability="teaching_assessments")
             assessment_authoring.save_quiz(connection, quiz_id, body)
 
     @app.put("/api/v1/staff/quizzes/{quiz_id}/publish", status_code=204)
     def publish_quiz(quiz_id: UUID, credentials: Bearer):
         with engine.begin() as connection:
-            teaching_access(connection, credentials)
+            teaching_access(connection, credentials, capability="teaching_assessments")
             assessment_authoring.publish_quiz(connection, quiz_id)
 
     @app.put("/api/v1/staff/assignments/{assignment_id}/draft", status_code=204)
     def save_assignment(assignment_id: UUID, body: assessment_authoring.AssignmentDraft, credentials: Bearer):
         with engine.begin() as connection:
-            teaching_access(connection, credentials)
+            teaching_access(connection, credentials, capability="teaching_assessments")
             assessment_authoring.assignment_command(connection, assignment_id, body)
 
     @app.put("/api/v1/staff/assignments/{assignment_id}/publish", status_code=204)
     def publish_assignment(assignment_id: UUID, credentials: Bearer):
         with engine.begin() as connection:
-            teaching_access(connection, credentials)
+            teaching_access(connection, credentials, capability="teaching_assessments")
             assessment_authoring.assignment_command(connection, assignment_id)
 
     @app.put("/api/v1/staff/assignments/{assignment_id}/policy", status_code=204)
     def update_assignment_policy(assignment_id: UUID, body: assessment_authoring.AssignmentPolicy, credentials: Bearer):
         with engine.begin() as connection:
-            teaching_access(connection, credentials)
+            teaching_access(connection, credentials, capability="teaching_assessments")
             assessment_authoring.set_policy(connection, assignment_id, body)
 
     @app.get("/api/v1/me/quizzes", response_model=list[quizzes.Quiz])
@@ -1569,7 +1792,7 @@ def create_app(
     @app.post("/api/v1/staff/student-chat/{contact}", status_code=204)
     def send_staff_student_chat(contact: UUID, body: student_campus.ChatMessage, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("mentor", "professor", "assistant_professor"))
+            active_staff(connection, credentials, ("mentor", "professor", "assistant_professor"), capability="mentoring")
             student_campus.send(connection, contact, body)
 
     @app.get("/api/v1/me/support")
@@ -1724,7 +1947,7 @@ def create_app(
         if not 0 <= (through_on - from_on).days <= 366:
             raise HTTPException(422, "Choose a date range up to 367 days")
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("finance", "management"))
+            active_staff(connection, credentials, ("finance", "management"), capability="report_export")
             rows = staff_operations.rows(connection, "SELECT * FROM portal.finance_invoice_export(:start,:end,:overdue)",
                                          {"start": from_on, "end": through_on, "overdue": overdue})
         fields = ("id", "roll_number", "reference", "description", "due_on", "face_paise", "credits_paise",
@@ -1741,7 +1964,7 @@ def create_app(
     @app.post("/api/v1/staff/finance/invoices", status_code=204)
     def issue_finance_invoice(body: staff_finance.StaffInvoiceCreate, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("finance",))
+            active_staff(connection, credentials, ("finance",), capability="finance")
             staff_finance.issue(connection, body)
 
     @app.post("/api/v1/staff/finance/invoices/bulk/preview")
@@ -1754,7 +1977,7 @@ def create_app(
     @app.post("/api/v1/staff/finance/invoices/bulk", status_code=204)
     def issue_bulk_invoices(body: staff_finance.BulkInvoices, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("finance",))
+            active_staff(connection, credentials, ("finance",), capability="finance")
             for invoice in sorted(body.invoices, key=lambda item: (item.student_id, item.reference)):
                 staff_finance.issue(connection, invoice)
 
@@ -1776,13 +1999,13 @@ def create_app(
     @app.put("/api/v1/staff/finance/reminder-policy", status_code=204)
     def set_fee_reminder_policy(body: staff_finance.FeeReminderPolicy, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management",))
+            active_staff(connection, credentials, ("management",), capability="finance")
             staff_operations.run(connection, "SELECT portal.set_fee_reminder_policy(:enabled)", body.model_dump())
 
     @app.put("/api/v1/staff/finance/invoices/{invoice_id}/reminder", status_code=204)
     def send_invoice_reminder(invoice_id: UUID, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("finance",))
+            active_staff(connection, credentials, ("finance",), capability="finance")
             staff_operations.run(connection, "SELECT portal.send_fee_reminder(:id)", {"id": invoice_id})
 
     def reconciliation_rows(connection: Connection, from_on: date, through_on: date):
@@ -1801,7 +2024,7 @@ def create_app(
     @app.get("/api/v1/staff/finance/reconciliation/export")
     def export_finance_reconciliation(from_on: date, through_on: date, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("finance", "management"))
+            active_staff(connection, credentials, ("finance", "management"), capability="report_export")
             rows = reconciliation_rows(connection, from_on, through_on)
             connection.execute(text("SELECT portal.audit_staff_report_access('finance_reconciliation',NULL)"))
         fields = ("method","mode","status","payments","amount_paise")
@@ -1825,7 +2048,7 @@ def create_app(
     @app.post("/api/v1/staff/finance/adjustments", status_code=204)
     def request_fee_adjustment(body: staff_finance.FeeAdjustmentRequest, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("finance",))
+            active_staff(connection, credentials, ("finance",), capability="finance")
             staff_operations.run(connection, """
               SELECT portal.request_fee_adjustment(:id,:invoice_id,:payment_id,:kind,:amount_paise,:reason)
             """, body.model_dump())
@@ -1833,14 +2056,14 @@ def create_app(
     @app.put("/api/v1/staff/finance/adjustments/{adjustment_id}/decision", status_code=204)
     def review_fee_adjustment(adjustment_id: UUID, body: staff_finance.FeeAdjustmentDecision, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management",))
+            active_staff(connection, credentials, ("management",), capability="finance")
             staff_operations.run(connection, "SELECT portal.review_fee_adjustment(:id,:outcome,:reason)",
                                  {"id": adjustment_id, **body.model_dump()})
 
     @app.put("/api/v1/staff/finance/adjustments/{adjustment_id}/refund", status_code=204)
     def record_fee_refund(adjustment_id: UUID, body: staff_finance.OfflineRefundReference, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("finance",))
+            active_staff(connection, credentials, ("finance",), capability="finance")
             staff_operations.run(connection, "SELECT portal.record_fee_refund(:id,:reference)",
                                  {"id": adjustment_id, "reference": body.reference})
 
@@ -1862,7 +2085,7 @@ def create_app(
     @app.put("/api/v1/staff/fees/offline/{payment_id}/decision", status_code=204)
     def reconcile_offline_payment(payment_id: UUID, body: fees.OfflineDecision, credentials: Bearer):
         with engine.begin() as connection:
-            finance_access(connection, credentials)
+            finance_access(connection, credentials, capability="finance")
             fees.settle(connection, payment_id, body.settled, sandbox=False, note=body.note)
 
     @app.get("/api/v1/me/documents")
@@ -1963,19 +2186,19 @@ def create_app(
     @app.put("/api/v1/staff/attendance-drafts/{session_id}/marks/{student_id}", status_code=204)
     def save_attendance_draft(session_id: UUID, student_id: UUID, body: academic_records.DraftMark, credentials: Bearer):
         with engine.begin() as connection:
-            teaching_access(connection, credentials)
+            teaching_access(connection, credentials, capability="teaching_attendance")
             academic_records.write_attendance_draft(connection, session_id, student_id, body)
 
     @app.put("/api/v1/staff/attendance-drafts/{session_id}/bulk", status_code=204)
     def save_bulk_attendance_draft(session_id: UUID, body: academic_records.BulkAttendanceDraft, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("professor", "assistant_professor"))
+            active_staff(connection, credentials, ("professor", "assistant_professor"), capability="teaching_attendance")
             academic_records.write_bulk_attendance_draft(connection, session_id, body)
 
     @app.put("/api/v1/staff/attendance-drafts/{session_id}/publish", status_code=204)
     def publish_attendance(session_id: UUID, credentials: Bearer):
         with engine.begin() as connection:
-            teaching_access(connection, credentials)
+            teaching_access(connection, credentials, capability="teaching_attendance")
             academic_records.write_attendance_draft(connection, session_id)
 
     @app.get("/api/v1/staff/attendance")
@@ -2009,7 +2232,7 @@ def create_app(
     @app.post("/api/v1/staff/curriculum/requests", status_code=204)
     def curriculum_request(body: staff_teaching.CurriculumProposal, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, curriculum_roles)
+            active_staff(connection, credentials, curriculum_roles, capability="teaching_curriculum")
             staff_operations.run(connection, """
               SELECT portal.submit_curriculum(:id,:offering,:kind,CAST(:change AS jsonb))
             """, {"id": body.id, "offering": body.offering_id, "kind": body.change.kind,
@@ -2018,7 +2241,7 @@ def create_app(
     @app.put("/api/v1/staff/curriculum/requests/{change_id}/decision", status_code=204)
     def curriculum_decision(change_id: UUID, body: staff_teaching.CurriculumDecision, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, academic_review_roles)
+            active_staff(connection, credentials, academic_review_roles, capability="teaching_curriculum")
             staff_operations.run(connection, "SELECT portal.decide_curriculum(:id,:approve,:reason)",
                                  {"id": change_id, **body.model_dump()})
 
@@ -2033,7 +2256,7 @@ def create_app(
     def scoped_attendance_correction(session_id: UUID, student_id: UUID,
                                      body: staff_teaching.ScopedAttendanceCorrection, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, academic_review_roles)
+            active_staff(connection, credentials, academic_review_roles, capability="teaching_attendance")
             staff_operations.run(connection, """
               SELECT portal.staff_correct_mark(:operation_id,:session,:student,:expected_status,:expected_credit,
                                                :status,:credit,:reason)
@@ -2059,7 +2282,7 @@ def create_app(
     @app.post("/api/v1/staff/discussions/{ticket_id}/actions", status_code=204)
     def discussion_moderation(ticket_id: UUID, body: staff_teaching.DiscussionModeration, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, discussion_roles)
+            active_staff(connection, credentials, discussion_roles, capability="teaching_discussions")
             staff_operations.run(connection, "SELECT portal.moderate_discussion(:ticket,:id,:action,:message)",
                                  {"ticket": ticket_id, **body.model_dump()})
 
@@ -2074,7 +2297,14 @@ def create_app(
                                                     program=program, student=student).items() if value is not None}
         with engine.begin() as connection:
             active_staff(connection, credentials, staff_reporting.REPORTS[report].roles)
-            return staff_reporting.page(connection, report, filters, offset)
+            view = staff_reporting.page(connection, report, filters, offset)
+            if report == "course-students" and view["items"]:
+                contacts = connection.execute(text("SELECT * FROM portal.faculty_report_contacts(:offering,:students)"),
+                    {"offering": offering, "students": [UUID(item["student_id"]) for item in view["items"]]}).all()
+                by_student = {str(student_id): contact for student_id, contact in contacts}
+                for item in view["items"]:
+                    item["chat_contact"] = by_student.get(item["student_id"])
+            return view
 
     @app.get("/api/v1/staff/reports/{report}/export")
     def export_staff_report(report: staff_reporting.Report, credentials: Bearer,
@@ -2084,8 +2314,25 @@ def create_app(
         filters = {key: value for key, value in dict(offering=offering, semester=semester,
                                                     program=program, student=student).items() if value is not None}
         with engine.begin() as connection:
-            active_staff(connection, credentials, staff_reporting.REPORTS[report].roles)
+            active_staff(connection, credentials, staff_reporting.REPORTS[report].roles, capability="report_export")
             return staff_reporting.export(connection, report, filters)
+
+    @app.get("/api/v1/staff/academic-alert-policy", response_model=staff_reporting.AcademicAlertPolicy)
+    def academic_alert_policy(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return connection.execute(text("SELECT * FROM portal.staff_academic_alert_policy()")).mappings().one()
+
+    @app.put("/api/v1/staff/academic-alert-policy", status_code=204)
+    def update_academic_alert_policy(body: staff_reporting.AcademicAlertPolicy, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",), capability="guardian_policy")
+            if not connection.scalar(
+                text("SELECT portal.set_staff_academic_alert_policy(:quiz_percent,:marks_percent)"), body.model_dump()
+            ):
+                raise HTTPException(403, "The academic alert policy is unavailable")
+
 
     @app.get("/api/v1/staff/management/analytics")
     def management_overview(credentials: Bearer, response: Response):
@@ -2110,10 +2357,11 @@ def create_app(
 
     @app.get("/api/v1/staff/management/analytics/{topic}/export")
     def export_management_report(topic: management_analytics.Topic, credentials: Bearer,
-                                 group: Annotated[str | None, Query(min_length=1, max_length=64)] = None):
+                                 group: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+                                 format: management_analytics.ExportFormat = "csv"):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management",))
-            report = management_analytics.export(connection, topic, group)
+            active_staff(connection, credentials, ("management",), capability="report_export")
+            report = management_analytics.export(connection, topic, group, format)
             connection.execute(text("SELECT portal.audit_staff_report_access('management_analytics',NULL)"))
             return report
 
@@ -2127,7 +2375,7 @@ def create_app(
     @app.get("/api/v1/staff/management/work-summary.csv")
     def export_management_work_summary(credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("management",))
+            active_staff(connection, credentials, ("management",), capability="report_export")
             counters = staff_operations.rows(connection, "SELECT * FROM portal.management_work_counts()")
             connection.execute(text("SELECT portal.audit_staff_report_access('operations_summary',NULL)"))
         output = StringIO(newline="")
@@ -2168,10 +2416,25 @@ def create_app(
             active_staff(connection, credentials, ("exam_cell",))
             return staff_operations.rows(connection, "SELECT * FROM portal.mark_candidates() LIMIT 200")
 
+    @app.get("/api/v1/staff/marks/grade-policy")
+    def staff_grade_policy(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management", "exam_cell"))
+            return {"bands": connection.scalar(text("SELECT portal.staff_grade_policy()"))}
+
+    @app.put("/api/v1/staff/marks/grade-policy", status_code=204)
+    def update_staff_grade_policy(body: staff_marks.GradePolicy, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",), capability="approval_decisions")
+            staff_operations.run(connection, "SELECT portal.set_staff_grade_policy(CAST(:bands AS jsonb))", {
+                "bands": json.dumps([band.model_dump() for band in sorted(body.bands, key=lambda band: -band.minimum)]),
+            })
+
     @app.post("/api/v1/staff/marks", status_code=204)
     def open_marks_draft(body: staff_marks.MarksDraft, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("exam_cell",))
+            active_staff(connection, credentials, ("exam_cell",), capability="teaching_marks")
             staff_operations.run(connection, "SELECT portal.open_marks(:id,:student_id,:semester_id,:gpa_scale)",
                                  body.model_dump())
 
@@ -2179,11 +2442,16 @@ def create_app(
     def update_marks(result_id: UUID, offering_id: UUID, body: staff_marks.MarkCommand, credentials: Bearer):
         roles = {"limits": ("exam_cell",), "submit": ("professor", "assistant_professor"),
                  "accept": ("hod", "exam_cell"), "return": ("hod", "exam_cell"), "finalize": ("exam_cell",)}
-        with engine.begin() as connection:
-            active_staff(connection, credentials, roles[body.action])
-            staff_operations.run(connection,
-                "SELECT portal.change_mark(:result,:offering,:action,:value,:external_limit,:grade)",
-                {"result": result_id, "offering": offering_id, **body.model_dump()})
+        try:
+            with engine.begin() as connection:
+                active_staff(connection, credentials, roles[body.action], capability="teaching_marks")
+                staff_operations.run(connection,
+                    "SELECT portal.change_mark(:result,:offering,:action,:value,:external_limit,:grade)",
+                    {"result": result_id, "offering": offering_id, **body.model_dump()})
+        except IntegrityError as error:
+            if getattr(getattr(error.orig, "diag", None), "constraint_name", None) == "staff_grade_band":
+                raise HTTPException(422, "Grade does not match the institution grading bands.") from None
+            raise
 
     @app.get("/api/v1/staff/exam-cell/offerings")
     def exam_cell_offerings(credentials: Bearer, response: Response):
@@ -2203,7 +2471,7 @@ def create_app(
     @app.put("/api/v1/staff/exam-cell/offerings/{offering_id}/exams/{exam_id}", status_code=204)
     def exam_cell_save(offering_id: UUID, exam_id: UUID, body: staff_exams.StaffExamSchedule, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("exam_cell",))
+            active_staff(connection, credentials, ("exam_cell",), capability="exam_administration")
             staff_operations.run(connection, """
                 SELECT portal.save_exam_session(:exam,:offering,:title,:starts_at,:ends_at,:room,:status,:published)
             """, {"exam": exam_id, "offering": offering_id, **body.model_dump()})
@@ -2219,14 +2487,14 @@ def create_app(
     def exam_cell_eligibility(exam_id: UUID, user_id: UUID,
                               body: staff_exams.ExamEligibilityDecision, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("exam_cell",))
+            active_staff(connection, credentials, ("exam_cell",), capability="exam_administration")
             staff_operations.run(connection, "SELECT portal.set_exam_eligibility(:exam,:user,:eligibility,:reason)",
                                  {"exam": exam_id, "user": user_id, **body.model_dump()})
 
     @app.put("/api/v1/staff/exam-cell/exams/{exam_id}/hall-tickets/{user_id}", status_code=204)
     def exam_cell_issue(exam_id: UUID, user_id: UUID, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("exam_cell",))
+            active_staff(connection, credentials, ("exam_cell",), capability="exam_administration")
             staff_exams.issue_ticket(connection, exam_id, user_id)
 
     def legacy_ticket_access(connection: Connection, credentials: HTTPAuthorizationCredentials | None) -> None:

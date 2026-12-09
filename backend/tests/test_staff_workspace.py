@@ -16,7 +16,7 @@ def test_staff_session_has_one_active_tenant_role(tmp_path):
     owner = create_engine(os.environ["PORTAL_TEST_OWNER_URL"])
     assert owner.url.database == "student_portal_test"
     password = secrets.token_urlsafe(24)
-    north, north_peer, south, _ = seed(owner, "staff-" + secrets.token_hex(4), password)
+    north, north_peer, south, south_peer = seed(owner, "staff-" + secrets.token_hex(4), password)
     bindings = {}
     with owner.begin() as connection:
         for account, roles in ((north, ("professor", "mentor")), (south, ("management",))):
@@ -284,6 +284,33 @@ def test_staff_session_has_one_active_tenant_role(tmp_path):
                                               {"student": north_peer.student_id})
         assert client.get(analytics + "/students", headers=management_headers,
                           params={"group": str(north_program)}).json()["items"] == []
+        with owner.begin() as connection:
+            south_program, semester = connection.execute(text(
+                "SELECT program_id,semester FROM portal.students WHERE id=:student"
+            ), {"student": south.student_id}).one()
+            connection.execute(text("UPDATE portal.students SET semester=:semester WHERE id=:student"),
+                               {"semester": semester + 1, "student": south_peer.student_id})
+        batch = {"id": str(uuid4()), "audience_code": "batch", "scope_id": str(south_program),
+                 "semester": semester, "subject": "Synthetic batch notice", "message": "Selected semester only"}
+        available = client.get(audience_path + "/batches", headers=management_headers).raise_for_status().json()
+        assert {(row["program_id"], row["semester"]) for row in available} == {
+            (str(south_program), semester), (str(south_program), semester + 1)}
+        assert client.get(audience_path + "/batches", headers=bearer(mentor)).status_code == 403
+        assert client.post(audience_path, headers=management_headers,
+                           json={**batch, "scope_id": str(north_program)}).status_code == 404
+        assert client.post(audience_path, headers=management_headers, json=batch).status_code == 204
+        assert client.post(audience_path, headers=management_headers, json=batch).status_code == 204
+        assert client.post(audience_path, headers=management_headers,
+                           json={**batch, "semester": semester + 1}).status_code == 409
+        for account, sees_notice in ((south, True), (south_peer, False), (north, False)):
+            session = client.post("/api/v1/auth/login", json={
+                "institution": account.institution, "identifier": account.roll, "password": password,
+            }).raise_for_status().json()
+            announcements = client.get(news, headers=bearer(session["access_token"])).raise_for_status().json()
+            assert (batch["id"] in {item["id"] for item in announcements}) is sees_notice
+        batch_report = client.get(audience_path, headers=management_headers).raise_for_status().json()
+        assert next(row for row in batch_report if row["id"] == batch["id"])["recipients"] == 1
+
         assert client.get(policy, headers=management_headers).json() == {"overdue_threshold": None}
         assert client.put(policy, headers=management_headers,
                           json={"overdue_threshold": 3}).status_code == 204

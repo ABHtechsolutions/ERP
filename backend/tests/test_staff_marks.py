@@ -78,6 +78,13 @@ def test_scoped_marks_review_and_management_publication():
         approval = {"id":request_id,"kind":"result_publication","target":target}
         assert client.post("/api/v1/staff/approvals",headers=exam,json=approval).status_code==409
         assert client.get(f"/api/v1/me/results/{target}",headers=student).status_code==404
+        grade_policy = base + "/grade-policy"
+        bands = {"bands": [{"grade": "A", "minimum": 80}, {"grade": "F", "minimum": 0}]}
+        assert client.put(grade_policy, headers=reviewer, json=bands).status_code == 403
+        assert client.put(grade_policy, headers=manager, json={"bands": bands["bands"][:1]}).status_code == 422
+        assert client.put(grade_policy, headers=manager, json=bands).status_code == 204
+        assert client.get(grade_policy, headers=exam).json() == bands
+        assert client.get(grade_policy, headers=outside).json() == {"bands": []}
         for row in rows:
             path = base+f"/{target}/offerings/{row['offering_id']}"
             assert client.put(path,headers=exam,json={"action":"limits","value":"40","external_limit":"60"}).status_code==204
@@ -88,6 +95,8 @@ def test_scoped_marks_review_and_management_publication():
             assert client.put(path,headers=reviewer,json={"action":"return"}).status_code==204
             assert client.put(path,headers=faculty,json={"action":"submit","value":"30.50"}).status_code==204
             assert client.put(path,headers=reviewer,json={"action":"accept"}).status_code==204
+            mismatch = client.put(path, headers=exam, json={"action":"finalize","value":"58","grade":"F"})
+            assert mismatch.status_code == 422 and "grading bands" in mismatch.json()["detail"]
             assert client.put(path,headers=exam,json={"action":"finalize","value":"58","grade":"A"}).status_code==204
         assert client.post("/api/v1/staff/approvals",headers=exam,json=approval).status_code==204
         assert client.put(path,headers=exam,json={"action":"finalize","value":"59","grade":"A"}).status_code==409

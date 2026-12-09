@@ -2,22 +2,12 @@
 
 import argparse
 import os
-from email.errors import HeaderParseError
-from email.headerregistry import Address
-from urllib.parse import urlsplit
 
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
 
-def https_url(value: str) -> bool:
-    try:
-        parsed = urlsplit(value)
-        return parsed.scheme == "https" and bool(parsed.hostname) and not (
-            parsed.username or parsed.password or parsed.fragment
-        )
-    except ValueError:
-        return False
+from app.core import portal_mail
 
 
 def check(settings, mail: tuple[str, ...]) -> list[str]:
@@ -38,25 +28,14 @@ def check(settings, mail: tuple[str, ...]) -> list[str]:
         valid_database = False
     if not valid_database:
         errors.append("Set PORTAL_DATABASE_URL to a PostgreSQL portal_app connection URL.")
-    for prefix in mail:
-        namespace = f"PORTAL_{prefix}_"
-        if not settings.get(namespace + "SMTP_HOST"):
-            errors.append(f"Set {namespace}SMTP_HOST.")
+    for channel in mail:
         try:
-            sender = Address(addr_spec=settings.get(namespace + "FROM") or "invalid")
-            if not sender.username or not sender.domain:
-                raise ValueError
-        except (ValueError, HeaderParseError, IndexError):
-            errors.append(f"Set {namespace}FROM to a single mailbox address.")
-        try:
-            port = int(settings.get(namespace + "SMTP_PORT", "465"))
-            if not 1 <= port <= 65535:
-                raise ValueError
-        except ValueError:
-            errors.append(f"Set {namespace}SMTP_PORT to a valid implicit TLS port.")
-        if bool(settings.get(namespace + "SMTP_USER")) != bool(settings.get(namespace + "SMTP_PASSWORD")):
-            errors.append(f"Configure {namespace}SMTP_USER and {namespace}SMTP_PASSWORD together.")
-    if "STAFF_INVITATION" in mail and not https_url(settings.get("PORTAL_STAFF_INVITATION_SETUP_URL", "")):
+            portal_mail.settings_for(channel, settings)
+        except ValueError as error:
+            errors.append(str(error))
+    if "STAFF_INVITATION" in mail and not portal_mail.valid_https_url(
+        settings.get("PORTAL_STAFF_INVITATION_SETUP_URL", "")
+    ):
         errors.append("Set PORTAL_STAFF_INVITATION_SETUP_URL to the HTTPS account setup page.")
     return errors
 

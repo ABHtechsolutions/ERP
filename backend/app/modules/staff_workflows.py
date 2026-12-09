@@ -2,7 +2,7 @@
 
 from base64 import b64decode
 from binascii import Error as Base64Error
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -40,7 +40,8 @@ class ApprovalRequest(BaseModel):
 
 class TargetedNotice(BaseModel):
     id: UUID
-    audience_code: Literal["program", "course", "mentees"]
+    audience_code: Literal["program", "course", "mentees", "batch"]
+    semester: Annotated[int, Field(strict=True, ge=1, le=32767)] | None = None
     scope_id: UUID | None = None
     subject: Title
     message: Reason
@@ -49,8 +50,10 @@ class TargetedNotice(BaseModel):
 
     @model_validator(mode="after")
     def validate_audience(self):
+        if (self.audience_code == "batch") != (self.semester is not None):
+            raise ValueError("Choose a semester for a batch notice")
         if (self.audience_code == "mentees") != (self.scope_id is None):
-            raise ValueError("Choose a program or course for this audience.")
+            raise ValueError("Choose a program, batch, or course for this audience.")
         return self
 
 
@@ -200,3 +203,31 @@ def resolve_case(connection: Connection, case: UUID) -> None:
 def require_support_ticket(connection: Connection, ticket: UUID, *, lock: bool = False) -> None:
     if not connection.scalar(text("SELECT portal.staff_support_ticket(:id,:lock)"), {"id": ticket, "lock": lock}):
         raise HTTPException(404, "Ticket not found")
+
+
+class StaffTask(BaseModel):
+    id: UUID
+    recipient: UUID
+    subject: Title
+    body: Reason
+    deadline: date | None = None
+
+
+class TeachingRating(BaseModel):
+    rating: Annotated[int, Field(strict=True, ge=1, le=5)]
+
+
+SurveyPrompt = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class FacultyTemplate(BaseModel):
+    id: UUID
+    offering: UUID
+    instructor: UUID
+    heading: Title
+    prompts: Annotated[list[SurveyPrompt], Field(min_length=1, max_length=8)]
+    closes: date
+
+
+class FacultyTemplateAnswers(BaseModel):
+    scores: Annotated[list[Annotated[int, Field(strict=True, ge=1, le=5)]], Field(min_length=1, max_length=8)]

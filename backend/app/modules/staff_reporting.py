@@ -3,9 +3,10 @@
 import csv
 from dataclasses import dataclass
 from io import StringIO
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import HTTPException, Response
+from pydantic import BaseModel, Field
 from sqlalchemy import Connection, text
 
 from app.modules.management_analytics import csv_label
@@ -18,7 +19,7 @@ STUDENT_COURSE_FIELDS = (
     ("student", "Student"), ("roll_number", "Roll number"), ("course", "Course"), ("term", "Term"),
     ("attendance_percent", "Published attendance (%)"), ("assignments_due", "Assignments due"),
     ("assignments_submitted", "Submitted work for due assignments"), ("quizzes_scored", "Scored quizzes"),
-    ("quiz_percent", "Mean best quiz score (%)"), ("low_quizzes", "Quizzes below 40%"),
+    ("quiz_percent", "Mean best quiz score (%)"), ("low_quizzes", "Quizzes below threshold"),
     ("marks_percent", "Latest published marks (%)"),
 )
 MENTOR_FIELDS = (
@@ -26,8 +27,13 @@ MENTOR_FIELDS = (
     ("semester", "Semester"), ("attendance_percent", "Published attendance (%)"),
     ("overdue_assignments", "Overdue assignments"), ("attendance_risk", "Attendance risk"),
     ("assignment_risk", "Assignment risk"), ("overdue_fee", "Overdue fees"),
-    ("low_quizzes", "Quizzes below 40%"), ("low_marks", "Published course marks below 40%"),
+    ("low_quizzes", "Quizzes below threshold"), ("low_marks", "Published course marks below threshold"),
 )
+
+
+class AcademicAlertPolicy(BaseModel):
+    quiz_percent: Annotated[int, Field(strict=True, ge=0, le=100)]
+    marks_percent: Annotated[int, Field(strict=True, ge=0, le=100)]
 
 
 @dataclass(frozen=True)
@@ -126,7 +132,7 @@ def page(connection: Connection, report: Report, filters: dict, offset: int) -> 
     fields.extend({
         "course-performance": ("offering_id",), "faculty-allocations": ("offering_id",),
         "student-batches": ("program_id",), "batch-students": ("student_id",),
-        "mentor-alerts": ("student_id",), "mentee-progress": ("student_id",),
+        "mentor-alerts": ("student_id",), "mentee-progress": ("student_id",), "course-students": ("student_id",),
     }.get(report, ()))
     return {
         "title": definition.title,

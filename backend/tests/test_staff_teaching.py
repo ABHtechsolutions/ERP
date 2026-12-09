@@ -1,10 +1,11 @@
 import csv
 import os
 import secrets
-from io import StringIO
+from io import BytesIO, StringIO
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 from sqlalchemy import create_engine, text
 
 from app.main import create_app
@@ -104,12 +105,31 @@ def test_curriculum_attendance_and_course_discussions():
         outside=login("other","professor")
         student=login("CSE001")
         manager=login("manager","management")
+        with owner.begin() as connection:
+            add_staff(connection, institution, "approver", "Independent Manager", password, ("management",))
+        approver = login("approver","management")
+        policies = "/api/v1/staff/action-policy"
+        catalog = client.get(policies + "/catalog", headers=manager).raise_for_status().json()
+        assert any(item["id"] == "teaching_assessments" for item in catalog)
+        restriction = {"id": str(uuid4()), "role": "professor", "capability": "teaching_assessments",
+                       "blocked": True, "reason": "Synthetic workload policy"}
+        vote = {"approve": True, "note": "Independent review"}
+        assert client.post(policies, headers=manager, json={**restriction, "role": "hr"}).status_code == 422
+        assert client.post(policies, headers=manager, json=restriction).status_code == 204
+        decision = policies + "/" + restriction["id"] + "/decision"
+        assert client.put(decision, headers=manager, json=vote).status_code == 409
+        assert client.put(decision, headers=approver, json=vote).status_code == 204
         assessment = "/api/v1/staff/assessments"
         authored_id = str(uuid4())
         quiz_path = f"/api/v1/staff/quizzes/{authored_id}"
         authored = {"offering_id": str(offering), "title": "Scoped authored quiz",
                     "due_at": "2099-01-01T00:00:00Z", "duration_minutes": 15, "attempt_limit": 1,
                     "questions": [{"prompt": "Which is FIFO?", "choices": ["Queue", "Stack"], "answer": 1}]}
+        denied = client.put(quiz_path, headers=teacher, json=authored)
+        assert denied.status_code == 403 and "institution policy" in denied.json()["detail"]
+        restore = {**restriction, "id": str(uuid4()), "blocked": False}
+        assert client.post(policies, headers=manager, json=restore).status_code == 204
+        assert client.put(policies + "/" + restore["id"] + "/decision", headers=approver, json=vote).status_code == 204
         assert client.put(quiz_path, headers=teacher, json=authored).status_code == 204
         rows = client.get(assessment, headers=teacher).raise_for_status().json()["quizzes"]
         [draft_quiz] = [row for row in rows if row["id"] == authored_id]
@@ -149,7 +169,38 @@ def test_curriculum_attendance_and_course_discussions():
         assert detail["marks_percent"] == 35 and detail["quiz_percent"] == 20
         course_roster = reports_path + "/course-students"
         assert not client.get(course_roster, headers=outside, params=selection).raise_for_status().json()["items"]
-        assert len(client.get(course_roster, headers=teacher, params=selection).raise_for_status().json()["items"]) == 2
+        roster = client.get(course_roster, headers=teacher, params=selection).raise_for_status().json()["items"]
+        assert len(roster) == 2 and all(row["chat_contact"] for row in roster)
+        teacher_note = {"id": str(uuid4()), "body": "Let's review the coursework together."}
+        contact = next(row["chat_contact"] for row in roster if row["roll_number"] == "CSE001")
+        assert client.post(f"/api/v1/staff/student-chat/{contact}", headers=outside, json=teacher_note).status_code == 404
+        assert client.post(f"/api/v1/staff/student-chat/{contact}", headers=teacher, json=teacher_note).status_code == 204
+        inbox_chat = client.get("/api/v1/me/chat", headers=student, params={"contact": str(faculty)}).raise_for_status().json()
+        assert any(item["body"] == teacher_note["body"] for item in inbox_chat["messages"])
+        assert all(row["chat_contact"] is None for row in
+                   client.get(course_roster, headers=head, params=selection).raise_for_status().json()["items"])
+
+        hod_roster = "/api/v1/staff/hod/department-students"
+        assert client.get(hod_roster, headers=teacher).status_code == 403
+        assert {row["roll_number"] for row in client.get(hod_roster, headers=head).json()} == {"CSE001", "CSE002"}
+        leave = "/api/v1/staff/hr/leave"
+        request = {"id": str(uuid4()), "start_on": "2099-02-01", "end_on": "2099-02-02",
+                   "kind": "personal", "reason": "Synthetic department leave"}
+        assert client.post(leave, headers=teacher, json=request).status_code == 204
+        decision_path = leave + "/" + request["id"] + "/decision"
+        decision_body = {"outcome": "approved", "reason": "Reviewed department coverage"}
+        assert client.get(leave, headers=head, params={"for_review": True}).json() == []
+        assert client.put(decision_path, headers=head, json=decision_body).status_code == 404
+        delegation = f"/api/v1/staff/management/hod-leave/{dept}"
+        assert client.put(delegation, headers=head, json={"enabled": True}).status_code == 403
+        assert client.put(delegation, headers=manager, json={"enabled": True}).status_code == 204
+        [pending_leave] = client.get(leave, headers=head, params={"for_review": True}).raise_for_status().json()
+        assert pending_leave["id"] == request["id"]
+        assert client.put(decision_path, headers=self_review, json=decision_body).status_code == 404
+        assert client.put(decision_path, headers=head, json=decision_body).status_code == 204
+        assert client.get(leave, headers=teacher).json()[0]["status"] == "approved"
+        assert client.put(delegation, headers=manager, json={"enabled": False}).status_code == 204
+        assert client.get(leave, headers=head, params={"for_review": True}).json() == []
         assert client.get(course_roster, headers=teacher, params={**selection, "student": str(student_id)}).status_code == 422
 
         mentor = login("mentor", "mentor")
@@ -183,6 +234,35 @@ def test_curriculum_attendance_and_course_discussions():
             """), {**scope, "invoice": invoice})
         [alert] = client.get(alerts, headers=mentor).raise_for_status().json()["items"]
         assert not alert["overdue_fee"] and alert["low_quizzes"] == 0 and alert["low_marks"] == 1
+        policy_path = "/api/v1/staff/academic-alert-policy"
+        assert client.get(policy_path, headers=manager).json() == {"quiz_percent": 40, "marks_percent": 40}
+        policy = {"quiz_percent": 85, "marks_percent": 30}
+        assert client.put(policy_path, headers=mentor, json=policy).status_code == 403
+        assert client.put(policy_path, headers=manager, json=policy).status_code == 204
+        [alert] = client.get(alerts, headers=mentor).raise_for_status().json()["items"]
+        assert alert["low_quizzes"] == 1 and alert["low_marks"] == 0
+        with owner.begin() as connection:
+            connection.execute(text("SELECT portal.refresh_mentor_risk_notices()"))
+            connection.execute(text("SELECT portal.refresh_mentor_risk_notices()"))
+            risks = connection.execute(text("""
+                SELECT kind FROM portal.mentor_risk_notices
+                WHERE institution_id=:campus AND student_user_id=:pupil
+                  AND kind IN ('quizzes','marks') AND cleared_at IS NULL
+            """), scope).scalars().all()
+        assert risks == ["quizzes"]
+        inbox = client.get("/api/v1/staff/notifications", headers=mentor).raise_for_status().json()
+        assert any(notice["kind"] == "mentor_risk" for notice in inbox)
+
+        assert client.put(policy_path, headers=manager, json={"quiz_percent": 40, "marks_percent": 40}).status_code == 204
+        with owner.begin() as connection:
+            connection.execute(text("SELECT portal.refresh_mentor_risk_notices()"))
+            risks = connection.execute(text("""
+                SELECT kind FROM portal.mentor_risk_notices
+                WHERE institution_id=:campus AND student_user_id=:pupil
+                  AND kind IN ('quizzes','marks') AND cleared_at IS NULL
+            """), scope).scalars().all()
+        assert risks == ["marks"]
+
         notices = "/api/v1/staff/targeted-notices"
         valid = {"id":"00000000-0000-4000-8000-000000000001","audience_code":"course","scope_id":str(offering),
                  "subject":"Synthetic batch notice","message":"Class update"}
@@ -201,7 +281,7 @@ def test_curriculum_attendance_and_course_discussions():
         overview = client.get(analytics, headers=manager).raise_for_status()
         assert overview.headers["cache-control"] == "no-store"
         assert overview.json()["summary"]["active_applications"] == 1
-        assert overview.json()["summary"]["students_at_risk"] == 0
+        assert overview.json()["summary"]["students_at_risk"] == 1
         reports = {}
         for report in overview.json()["reports"]:
             topic = report["topic"]
@@ -213,6 +293,14 @@ def test_curriculum_attendance_and_course_discussions():
             rows = list(csv.reader(StringIO(exported.text)))
             assert len(rows) == response.json()["total"] + 1
             assert "Synthetic Applicant" not in exported.text and "analytics@example.test" not in exported.text
+        workload = reports["faculty_workload"]
+        faculty_metrics = {row["label"]: row["metrics"] for row in workload}
+        assert set(faculty_metrics) == {"Teacher", "Other Teacher"}
+        assert faculty_metrics["Other Teacher"] == {"courses": 0, "upcoming_classes": 0, "attendance_due": 0}
+        assert faculty_metrics["Teacher"]["courses"] == 1
+        assert faculty_metrics["Teacher"]["upcoming_classes"] >= 1
+        assert faculty_metrics["Teacher"]["attendance_due"] >= 1
+        assert client.get(analytics + "/faculty_workload", headers=teacher).status_code == 403
         assert len(reports["activity"]) == 12
         assert sum(row["metrics"]["students"] for row in reports["students"]) == 2
         assert reports["admissions"][0]["metrics"] == {"applications": 1}
@@ -229,6 +317,17 @@ def test_curriculum_attendance_and_course_discussions():
         assert client.get(analytics + "/students", headers=manager, params={"group": "' OR 1=1"}).json()["items"] == []
         assert client.get(analytics + "/staffing", headers=manager, params={"group": "professor"}).status_code == 422
         assert client.get(analytics + "/students/export", headers=manager).text.splitlines()[1].startswith("'=1+1")
+        export_path = analytics + "/students/export"
+        assert client.get(export_path, headers=teacher, params={"format": "xlsx"}).status_code == 403
+        excel = client.get(export_path, headers=manager, params={"format": "xlsx"}).raise_for_status()
+        workbook = load_workbook(BytesIO(excel.content), read_only=True)
+        try:
+            assert workbook.active["A2"].value.startswith("=1+1")
+            assert workbook.active["A2"].data_type == "s"
+        finally:
+            workbook.close()
+        pdf = client.get(export_path, headers=manager, params={"format": "pdf"}).raise_for_status()
+        assert pdf.content.startswith(b"%PDF-") and b"Students by program" in pdf.content
         teaching_groups = client.get(analytics + "/teaching", headers=manager, params={"group": str(dept)}).json()
         assert sum(row["metrics"]["published_offerings"] for row in teaching_groups["items"]) >= 1
         fee_report = reports["fees"]
@@ -334,6 +433,107 @@ def test_curriculum_attendance_and_course_discussions():
         thread=client.get("/api/v1/me/support/"+ticket,headers=student).raise_for_status().json()
         assert thread["status"]=="in_progress"
         assert [entry["action"] for entry in thread["messages"]]==["reply","resolved","reopened"]
+        feedback = "/api/v1/me/teaching-feedback"
+        report_path = "/api/v1/staff/teaching-feedback"
+        choices = client.get(feedback, headers=student).raise_for_status().json()
+        assert any(row["offering_id"] == str(offering) and not row["submitted"] for row in choices)
+        assert client.put(feedback + "/" + str(uuid4()), headers=student, json={"rating": 4}).status_code == 404
+        vote = feedback + "/" + str(offering)
+        assert client.put(vote, headers=student, json={"rating": 6}).status_code == 422
+        assert client.put(vote, headers=student, json={"rating": 4}).status_code == 204
+        assert client.put(vote, headers=student, json={"rating": 4}).status_code == 204
+        assert client.put(vote, headers=student, json={"rating": 3}).status_code == 409
+        assert client.get(report_path, headers=teacher).status_code == 403
+        def offering_feedback():
+            return next(row for row in client.get(report_path, headers=manager).raise_for_status().json()
+                        if row["offering_id"] == str(offering))
+        assert offering_feedback()["responses"] is None
+        assert offering_feedback()["mean_rating"] is None
+
+        surveys = "/api/v1/me/faculty-surveys"
+        faculty_report = "/api/v1/staff/faculty-surveys"
+        [survey] = client.get(surveys, headers=student).raise_for_status().json()
+        assert survey["faculty_id"] == str(faculty) and not survey["submitted"]
+        missing = f"{surveys}/{offering}/{uuid4()}"
+        assert client.put(missing, headers=student, json={"rating": 5}).status_code == 404
+        survey_vote = f"{surveys}/{offering}/{faculty}"
+        assert client.put(survey_vote, headers=student, json={"rating": 3}).status_code == 204
+        assert client.put(survey_vote, headers=student, json={"rating": 3}).status_code == 204
+        assert client.put(survey_vote, headers=student, json={"rating": 4}).status_code == 409
+        assert client.get(surveys, headers=student).json()[0]["submitted"]
+        assert client.get(faculty_report, headers=teacher).status_code == 403
+        assert client.get(faculty_report, headers=manager).json()[0]["responses"] is None
+
+        template_id = str(uuid4())
+        management_templates = "/api/v1/staff/faculty-templates"
+        student_templates = "/api/v1/me/faculty-templates"
+        template = {"id": template_id, "offering": str(offering), "instructor": str(faculty),
+                    "heading": "Midterm teaching survey", "prompts": ["Clarity", "Learning support"],
+                    "closes": "2099-12-31"}
+        assert client.post(management_templates, headers=teacher, json=template).status_code == 403
+        assert client.post(management_templates, headers=manager,
+                           json={**template, "instructor": str(uuid4())}).status_code == 404
+        assert client.post(management_templates, headers=manager, json=template).status_code == 204
+        assert client.post(management_templates, headers=manager, json=template).status_code == 204
+        [student_template] = client.get(student_templates, headers=student).raise_for_status().json()
+        assert student_template["questions"] == template["prompts"] and not student_template["submitted"]
+        answer = student_templates + "/" + template_id
+        assert client.put(answer, headers=student, json={"scores": [4]}).status_code == 422
+        assert client.put(answer, headers=student, json={"scores": [4, 3]}).status_code == 204
+        assert client.put(answer, headers=student, json={"scores": [4, 3]}).status_code == 204
+        assert client.put(answer, headers=student, json={"scores": [4, 4]}).status_code == 409
+        assert client.get(management_templates, headers=manager).json()[0]["averages"] is None
+
+        with owner.begin() as connection:
+            program_id = connection.scalar(text(
+                "SELECT program_id FROM portal.students WHERE (institution_id,user_id)=(:campus,:learner)"
+            ), {"campus": institution, "learner": pupil})
+            for index in range(4):
+                learner = connection.scalar(text(
+                    "INSERT INTO portal.users(password_hash) SELECT password_hash FROM portal.users WHERE id=:source RETURNING id"
+                ), {"source": pupil})
+                params = {"campus": institution, "learner": learner, "program": program_id,
+                          "roll": f"FEEDBACK-{index}", "offering": offering}
+                connection.execute(text("INSERT INTO portal.memberships(institution_id,user_id) VALUES(:campus,:learner)"), params)
+                connection.execute(text("""
+                    INSERT INTO portal.students(institution_id,user_id,program_id,roll_number,full_name,semester)
+                    VALUES(:campus,:learner,:program,:roll,'Synthetic feedback respondent',1)
+                """), params)
+                connection.execute(text("""
+                    INSERT INTO portal.teaching_feedback VALUES(:campus,:offering,:learner,5)
+                """), params)
+                connection.execute(text("""
+                    INSERT INTO portal.faculty_ratings VALUES(:campus,:offering,:faculty,:learner,4)
+                """), {**params, "faculty": faculty})
+                connection.execute(text("""
+                    INSERT INTO portal.faculty_template_answers VALUES(:campus,:template,:learner,ARRAY[5,4])
+                """), {**params, "template": template_id})
+        [template_result] = client.get(management_templates, headers=manager).raise_for_status().json()
+        assert template_result["responses"] == 5
+        assert [float(value) for value in template_result["averages"]] == [4.8, 3.8]
+        [faculty_aggregate] = client.get(faculty_report, headers=manager).raise_for_status().json()
+        assert faculty_aggregate["faculty_id"] == str(faculty)
+        assert faculty_aggregate["responses"] == 5 and float(faculty_aggregate["mean_rating"]) == 3.8
+        aggregate = offering_feedback()
+        assert aggregate["responses"] == 5 and float(aggregate["mean_rating"]) == 4.8
+        assert set(aggregate) == {"offering_id", "course", "term", "responses", "mean_rating"}
+
+        tasks = "/api/v1/staff/tasks"
+        assignees = client.get(tasks + "/assignees", headers=manager).raise_for_status().json()
+        assert str(faculty) in {row["id"] for row in assignees}
+        task = {"id": str(uuid4()), "recipient": str(faculty), "subject": "Review coursework",
+                "body": "Review the synthetic course report", "deadline": "2030-01-10"}
+        assert client.post(tasks, headers=teacher, json=task).status_code == 403
+        assert client.post(tasks, headers=manager, json=task).status_code == 204
+        assert client.post(tasks, headers=manager, json=task).status_code == 204
+        assert client.post(tasks, headers=manager, json={**task, "subject": "Changed"}).status_code == 409
+        assert client.get(tasks, headers=head).json() == []
+        complete = tasks + "/" + task["id"] + "/complete"
+        assert client.put(complete, headers=manager).status_code == 404
+        assert client.put(complete, headers=teacher).status_code == 204
+        assert client.put(complete, headers=teacher).status_code == 204
+        [finished] = client.get(tasks, headers=manager).raise_for_status().json()
+        assert finished["completed_at"] and finished["due_on"] == task["deadline"]
         work="/api/v1/staff/management/work"
         request_id=str(uuid4())
         assert client.post("/api/v1/staff/approvals",headers=teacher,json={

@@ -3,16 +3,14 @@
 import argparse
 import logging
 import os
-import smtplib
-import ssl
 import tempfile
 import time
-from email.headerregistry import Address
-from email.message import EmailMessage
 from pathlib import Path
 
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
+
+from app.core import portal_mail
 
 LOGGER = logging.getLogger(__name__)
 
@@ -90,24 +88,12 @@ def demo_delivery(directory: Path, *, subject="College follow-up", body="Please 
 
 def smtp_delivery(*, prefix="GUARDIAN", subject="College follow-up",
                   body="Please contact the college office about a scheduled follow-up."):
-    host = os.environ[f"PORTAL_{prefix}_SMTP_HOST"]
-    sender = os.environ[f"PORTAL_{prefix}_FROM"]
-    port = int(os.getenv(f"PORTAL_{prefix}_SMTP_PORT", "465"))
-    username = os.getenv(f"PORTAL_{prefix}_SMTP_USER")
-    password = os.environ[f"PORTAL_{prefix}_SMTP_PASSWORD"] if username else None
+    settings = portal_mail.configured(prefix)
 
     def deliver(campus, case_id, destination):
-        message = EmailMessage()
-        message["From"] = sender
-        address = Address(addr_spec=destination)
-        message["To"] = address
-        message["Subject"] = subject
-        message["Message-ID"] = f"<{campus}.{case_id}@{sender.rsplit('@', 1)[-1]}>"
-        message.set_content(body)
-        with smtplib.SMTP_SSL(host, port, context=ssl.create_default_context(), timeout=5) as server:
-            if username:
-                server.login(username, password)
-            server.send_message(message)
+        message_id = f"<{campus}.{case_id}@{settings.sender.domain}>"
+        if not portal_mail.deliver(prefix, settings, destination, subject, body, message_id=message_id):
+            raise OSError("SMTP did not accept the message")
 
     return deliver
 

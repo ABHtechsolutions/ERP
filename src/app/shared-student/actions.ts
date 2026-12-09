@@ -186,3 +186,23 @@ export async function sendStudentMessage(id: string, messageId: string, form: Fo
   if (!recordId(id) || !recordId(messageId)) redirect(sessionPath + "?view=chat&update=invalid");
   await studentWrite("/chat/" + id, "POST", { id: messageId, body: field(form, "body") }, "chat", id);
 }
+
+
+export async function submitTeachingRating(id: string, faculty: string | null, form: FormData) {
+  const rating = Number(field(form, "rating"));
+  if (!recordId(id) || (faculty !== null && !recordId(faculty)) || !Number.isInteger(rating) || rating < 1 || rating > 5) {
+    redirect(sessionPath + "?view=feedback&update=invalid");
+  }
+  const path = faculty ? "/faculty-surveys/" + id + "/" + faculty : "/teaching-feedback/" + id;
+  await studentWrite(path, "PUT", { rating }, "feedback");
+}
+
+
+export async function submitFacultyTemplate(id: string, form: FormData) {
+  const scores = form.getAll("score").map(Number);
+  if (!recordId(id) || !scores.length || scores.length > 8 ||
+      scores.some(score => !Number.isInteger(score) || score < 1 || score > 5)) {
+    redirect(sessionPath + "?view=feedback&update=invalid");
+  }
+  await studentWrite("/faculty-templates/" + id, "PUT", { scores }, "feedback");
+}

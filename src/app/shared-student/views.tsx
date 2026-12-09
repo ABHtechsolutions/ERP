@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { button, Card, Notice } from "@/components/ui";
 import { backendRequest, recordId, sessionPath } from "./backend";
-import { completeLesson, createLeave, createSupport, readNotifications, requestDocument, requestRevaluation, startQuiz, submitAssignment, submitQuiz, updateProfile, uploadFeeProof, updateSupport } from "./actions";
+import { completeLesson, createLeave, createSupport, readNotifications, requestDocument, requestRevaluation, startQuiz, submitTeachingRating, submitFacultyTemplate, submitAssignment, submitQuiz, updateProfile, uploadFeeProof, updateSupport } from "./actions";
 
 import { AlumniView, ChatView, LibraryView, PlacementsView } from "./campus";
 
@@ -11,7 +11,7 @@ export const views = {
   attendance: "Attendance", timetable: "Timetable", exams: "Exams", results: "Results",
   fees: "Fees", logistics: "Hostel and transport", leave: "Leave requests", support: "Support",
   notifications: "Notifications", notices: "Notices", documents: "Documents", profile: "Profile",
-  library: "Library", placements: "Placements", alumni: "Alumni", chat: "Chat",
+  feedback: "Teaching feedback", library: "Library", placements: "Placements", alumni: "Alumni", chat: "Chat",
 } as const;
 export type View = keyof typeof views;
 type Datum = Record<string, unknown>;
@@ -62,6 +62,44 @@ export async function StudentView({ view, id, lessonId, token, query }: { view: 
   const selected = recordId(id);
   try {
     switch (view) {
+      case "feedback": {
+        const [courses, faculty, templates] = await Promise.all([
+          get("/teaching-feedback"), get("/faculty-surveys"), get("/faculty-templates"),
+        ]);
+        const surveys = [...list(courses), ...list(faculty).map(row => ({...row, id: text(row.offering_id) + ":" + text(row.faculty_id)}))];
+        return <>
+          <p className="mb-4">Management sees average ratings after at least five students respond. Individual ratings stay private.</p>
+          {list(templates).length > 0 && <>
+            <h2 className="mb-2 font-semibold">Custom faculty surveys</h2>
+            <Rows rows={list(templates)} render={survey => <>
+              <h3 className="font-semibold">{text(survey.title)}</h3>
+              <p>{text(survey.faculty)} · {text(survey.course)} · Closes {text(survey.closes_on)}</p>
+              {survey.submitted ? <p>Survey submitted</p> :
+                <form className="mt-2 grid gap-2" action={submitFacultyTemplate.bind(null, text(survey.id))}>
+                  {(survey.questions as string[]).map((question, index) => <label key={index}>
+                    {question} <select name="score" defaultValue="" required>
+                      <option value="" disabled>Select a rating</option>
+                      {[1, 2, 3, 4, 5].map(score => <option key={score} value={score}>{score} / 5</option>)}
+                    </select>
+                  </label>)}
+                  <button className={button.secondary}>Submit survey</button>
+                </form>}
+            </>} />
+          </>}
+          <Rows rows={surveys} render={row => <>
+            <h2 className="font-semibold">{text(row.faculty ?? row.course)}</h2>
+            <p>{row.faculty ? text(row.course) + " · " : ""}{text(row.term)}</p>
+            {row.submitted ? <p>Rating submitted</p> :
+              <form className="mt-2 flex gap-2" action={submitTeachingRating.bind(null, text(row.offering_id), typeof row.faculty_id === "string" ? row.faculty_id : null)}>
+                <label>Teaching rating <select name="rating" defaultValue="" required>
+                  <option value="" disabled>Select a rating</option>
+                  {[1, 2, 3, 4, 5].map(rating => <option key={rating} value={rating}>{rating} / 5</option>)}
+                </select></label>
+                <button className={button.secondary}>Submit rating</button>
+              </form>}
+          </>} />
+        </>;
+      }
       case "library":
         return <LibraryView query={query} data={await get("/library?" + new URLSearchParams({ q: query })) as Parameters<typeof LibraryView>[0]["data"]} />;
       case "placements":
