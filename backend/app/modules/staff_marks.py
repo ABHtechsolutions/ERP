@@ -37,3 +37,20 @@ class MarkCommand(BaseModel):
         if actual != expected[self.action]:
             raise ValueError("Supply only the values required for this marks action.")
         return self
+
+
+class GradeBand(BaseModel):
+    grade: ops.Code
+    minimum: Annotated[int, Field(strict=True, ge=0, le=100)]
+
+
+class GradePolicy(BaseModel):
+    bands: Annotated[list[GradeBand], Field(max_length=20)]
+
+    @model_validator(mode="after")
+    def complete_scale(self):
+        minimums = {band.minimum for band in self.bands}
+        grades = {band.grade for band in self.bands}
+        if self.bands and (0 not in minimums or len(minimums) != len(self.bands) or len(grades) != len(self.bands)):
+            raise ValueError("Use a unique grade and threshold for each band and include a zero-percent band")
+        return self

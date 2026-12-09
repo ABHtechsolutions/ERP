@@ -169,7 +169,38 @@ def test_curriculum_attendance_and_course_discussions():
         assert detail["marks_percent"] == 35 and detail["quiz_percent"] == 20
         course_roster = reports_path + "/course-students"
         assert not client.get(course_roster, headers=outside, params=selection).raise_for_status().json()["items"]
-        assert len(client.get(course_roster, headers=teacher, params=selection).raise_for_status().json()["items"]) == 2
+        roster = client.get(course_roster, headers=teacher, params=selection).raise_for_status().json()["items"]
+        assert len(roster) == 2 and all(row["chat_contact"] for row in roster)
+        teacher_note = {"id": str(uuid4()), "body": "Let's review the coursework together."}
+        contact = next(row["chat_contact"] for row in roster if row["roll_number"] == "CSE001")
+        assert client.post(f"/api/v1/staff/student-chat/{contact}", headers=outside, json=teacher_note).status_code == 404
+        assert client.post(f"/api/v1/staff/student-chat/{contact}", headers=teacher, json=teacher_note).status_code == 204
+        inbox_chat = client.get("/api/v1/me/chat", headers=student, params={"contact": str(faculty)}).raise_for_status().json()
+        assert any(item["body"] == teacher_note["body"] for item in inbox_chat["messages"])
+        assert all(row["chat_contact"] is None for row in
+                   client.get(course_roster, headers=head, params=selection).raise_for_status().json()["items"])
+
+        hod_roster = "/api/v1/staff/hod/department-students"
+        assert client.get(hod_roster, headers=teacher).status_code == 403
+        assert {row["roll_number"] for row in client.get(hod_roster, headers=head).json()} == {"CSE001", "CSE002"}
+        leave = "/api/v1/staff/hr/leave"
+        request = {"id": str(uuid4()), "start_on": "2099-02-01", "end_on": "2099-02-02",
+                   "kind": "personal", "reason": "Synthetic department leave"}
+        assert client.post(leave, headers=teacher, json=request).status_code == 204
+        decision_path = leave + "/" + request["id"] + "/decision"
+        decision_body = {"outcome": "approved", "reason": "Reviewed department coverage"}
+        assert client.get(leave, headers=head, params={"for_review": True}).json() == []
+        assert client.put(decision_path, headers=head, json=decision_body).status_code == 404
+        delegation = f"/api/v1/staff/management/hod-leave/{dept}"
+        assert client.put(delegation, headers=head, json={"enabled": True}).status_code == 403
+        assert client.put(delegation, headers=manager, json={"enabled": True}).status_code == 204
+        [pending_leave] = client.get(leave, headers=head, params={"for_review": True}).raise_for_status().json()
+        assert pending_leave["id"] == request["id"]
+        assert client.put(decision_path, headers=self_review, json=decision_body).status_code == 404
+        assert client.put(decision_path, headers=head, json=decision_body).status_code == 204
+        assert client.get(leave, headers=teacher).json()[0]["status"] == "approved"
+        assert client.put(delegation, headers=manager, json={"enabled": False}).status_code == 204
+        assert client.get(leave, headers=head, params={"for_review": True}).json() == []
         assert client.get(course_roster, headers=teacher, params={**selection, "student": str(student_id)}).status_code == 422
 
         mentor = login("mentor", "mentor")

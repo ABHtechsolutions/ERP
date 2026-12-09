@@ -22,7 +22,7 @@ CATALOG = {
     "mentoring": ('Mentoring cases, guardian follow-ups and Student chat', ('mentor', 'professor', 'assistant_professor')),
     "admissions": ('Admissions applications, interviews, offers and enrollment', ('admissions', 'management', 'finance', 'academic_coordinator')),
     "finance": ('Invoice, payment and finance adjustment changes', ('finance', 'management')),
-    "staff_leave": ('Staff leave policies and decisions', ('hr',)),
+    "staff_leave": ('Staff leave policies and decisions', ('hr', 'hod')),
     "payroll": ('Payroll input and review', ('hr', 'management')),
     "logistics": ('Hostel and transport changes', ('hostel_transport', 'management')),
     "support": ('Support ticket actions', ('support',)),

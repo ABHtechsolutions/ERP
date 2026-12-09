@@ -137,6 +137,10 @@ function render(data) {
     if (["management", "mentor", "professor", "assistant_professor"].includes(role)) {
       addTool("Targeted notices", "Send portal notices and see delivery and reads", () => targetedNoticePanel(role));
     }
+    if (role === "hod") {
+      addTool("Department students", "View students enrolled in your department’s courses", hodDepartmentStudents);
+      addTool("Department leave review", "Review delegated leave requests", () => leavePanel(true, "hod"));
+    }
     addTool("My leave", "Request leave and see decisions", () => leavePanel(false));
     if (role === "hr") addTool("Leave review", "Review staff leave requests", () => leavePanel(true));
     if (["hr", "management"].includes(role)) {
@@ -150,6 +154,8 @@ function render(data) {
       addTool("Student batches", "Open program and semester rosters and student course history", () => staffReport("student-batches"));
       addTool("Faculty allocations", "Review teaching assignments by offering", () => staffReport("faculty-allocations"));
       addTool("Teaching feedback", "Review aggregate course ratings", teachingFeedbackPanel);
+      addTool("HOD leave delegation", "Choose departments authorized to review leave", hodLeaveDelegationPanel);
+      addTool("Grading bands", "Set the grading scale for new marks decisions", gradingBandsPanel);
       addTool("Staff action permissions", "Request or review institution restrictions", staffActionPolicyPanel);
       addTool("Operations queues", "See open work across campus teams", managementWork);
       addTool("Guardian authorizations", "Register or revoke approved contact", guardianAuthorizations);
@@ -1016,12 +1022,12 @@ async function staffActionPolicyPanel() {
   }
 }
 
-async function leavePanel(review) {
+async function leavePanel(review, reviewer = "hr") {
   const path = "/hr/leave";
   const records = await api(path + (review ? "?for_review=true" : ""));
   panel.replaceChildren(element("h3", review ? "Leave review" : "My leave"));
-  panel.append(button("Leave balances", () => staffLeaveBalances(review)));
-  if (review) panel.append(button("Leave calendar", () => leaveCalendarPanel()));
+  if (reviewer !== "hod") panel.append(button("Leave balances", () => staffLeaveBalances(review)));
+  if (review && reviewer === "hr") panel.append(button("Leave calendar", () => leaveCalendarPanel()));
   if (!review) {
     panel.append(form("Submit leave request", [
       choices("Leave type", "kind", [["annual", "Annual"], ["sick", "Sick"], ["personal", "Personal"], ["unpaid", "Unpaid"]]),
@@ -1045,7 +1051,7 @@ async function leavePanel(review) {
         await api(path + "/" + record.id + "/decision", "PUT", {
           outcome: review ? data.outcome : "withdrawn", reason: data.reason,
         });
-        await leavePanel(review);
+        await leavePanel(review, reviewer);
       }));
     }
     panel.append(card);
@@ -1628,9 +1634,32 @@ function scoreField(label, name, current = null) {
   return wrapper;
 }
 
+async function gradingBandsPanel() {
+  const path = "/marks/grade-policy";
+  const {bands} = await api(path);
+  panel.replaceChildren(element("h3", "Grading bands"),
+    element("p", "Enter one grade and minimum percentage per line, such as A 80. Include a band starting at 0. An empty form restores manual grade entry."),
+    form("Save grading bands", [
+      fillField("Grade and minimum percentage", "bands", bands.map(band => band.grade + " " + band.minimum).join("\n"), "textarea", false),
+    ], async data => {
+      const grades = data.bands.split("\n").map(row => row.trim()).filter(Boolean).map(row => {
+        const [grade, minimum, extra] = row.split(/\s+/);
+        if (!minimum || extra || !/^\d+$/.test(minimum)) throw new Error("Enter a grade and a whole-number percentage per line.");
+        return {grade, minimum: Number(minimum)};
+      });
+      await api(path, "PUT", {bands: grades});
+      await gradingBandsPanel();
+      message.textContent = "Grading bands saved.";
+    }));
+}
+
 async function marksPanel(role) {
   const rows = await api("/marks");
   panel.replaceChildren(element("h3", "Marks and results"));
+  const bands = role === "exam_cell" ? (await api("/marks/grade-policy")).bands : [];
+  if (bands.length) {
+    panel.append(element("p", "Grade bands: " + bands.map(band => band.grade + " from " + band.minimum + "%").join(" · ")));
+  }
   if (role === "exam_cell") {
     const candidates = await api("/marks/candidates");
     if (candidates.length) {
@@ -1672,8 +1701,12 @@ async function marksPanel(role) {
           button("Return for correction", () => update("return")));
       }
       if (role === "exam_cell" && ["reviewed", "ready"].includes(row.mark_state)) {
-        card.append(form("Finalize course marks", [scoreField("External marks", "value", row.external_marks),
-          field("Official grade", "grade")], data => update("finalize", data)));
+        const grade = bands.length
+          ? choices("Official grade", "grade", bands.map(band => [band.grade, band.grade + " · " + band.minimum + "% minimum"]),
+              row.grade)
+          : fillField("Official grade", "grade", row.grade);
+        card.append(form("Finalize course marks", [scoreField("External marks", "value", row.external_marks), grade],
+          data => update("finalize", data)));
       }
       if (row.ready_to_request && !offeredReviews.has(row.result_id)) {
         offeredReviews.add(row.result_id);
@@ -1941,6 +1974,7 @@ async function staffReport(report, filters = {}, offset = 0) {
     "course-performance": ["View students", item => staffReport("course-students", {offering: item.offering_id})],
     "student-batches": ["View batch", item => staffReport("batch-students", {program: item.program_id, semester: item.semester})],
     "batch-students": ["View course history", item => staffReport("student-academics", {student: item.student_id})],
+    "course-students": ["Message student", item => staffChatThread(item.chat_contact)],
     "mentor-alerts": ["Student 360", item => mentorProfile(item)],
     "mentee-progress": ["Student 360", item => mentorProfile(item)],
   };
@@ -1982,7 +2016,10 @@ async function staffReport(report, filters = {}, offset = 0) {
       const value = item[key];
       row.insertCell().textContent = typeof value === "boolean" ? (value ? "Yes" : "No") : value ?? "—";
     }
-    if (drilldown) row.insertCell().append(button(drilldown[0], () => drilldown[1](item)));
+    if (drilldown) {
+      const cell = row.insertCell();
+      if (report !== "course-students" || item.chat_contact) cell.append(button(drilldown[0], () => drilldown[1](item)));
+    }
   }
   wrapper.append(table);
   panel.append(wrapper, element("p", (offset + 1) + "–" + (offset + view.items.length) + " of " + view.total));
@@ -2677,3 +2714,25 @@ async function teachingFeedbackPanel() {
 }
 
 setupStaffSso().catch(() => {});
+
+async function hodDepartmentStudents() {
+  const rows = await api("/hod/department-students");
+  panel.replaceChildren(element("h3", "Department students"));
+  if (!rows.length) panel.append(element("p", "No students in your department scope."));
+  for (const student of rows) panel.append(element("p", student.student + " · " + student.roll_number + " · " + student.department));
+}
+
+async function hodLeaveDelegationPanel() {
+  const path = "/management/hod-leave";
+  const departments = await api(path);
+  panel.replaceChildren(element("h3", "HOD leave delegation"));
+  if (!departments.length) panel.append(element("p", "No departments."));
+  for (const department of departments) {
+    const card = element("article");
+    card.append(element("h4", department.name), button(department.enabled ? "Remove delegation" : "Delegate leave decisions", async () => {
+      await api(path + "/" + department.id, "PUT", {enabled: !department.enabled});
+      await hodLeaveDelegationPanel();
+    }));
+    panel.append(card);
+  }
+}

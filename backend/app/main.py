@@ -18,7 +18,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import Connection, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.core.database import make_engine, set_identity
 from app.core.pdf import text_pdf
@@ -1054,11 +1054,32 @@ def create_app(
             active_staff(connection, credentials, ("hr",))
             return staff_operations.rows(connection, "SELECT * FROM portal.hr_staff_directory()")
 
+    @app.get("/api/v1/staff/hod/department-students")
+    def hod_department_students(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("hod",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.hod_department_roster()")
+
+    @app.get("/api/v1/staff/management/hod-leave")
+    def hod_leave_delegations(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.hod_leave_departments()")
+
+    @app.put("/api/v1/staff/management/hod-leave/{department}", status_code=204)
+    def change_hod_leave_delegation(department: UUID, body: staff_accounts.AccountStatus, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",), capability="approval_decisions")
+            staff_operations.run(connection, "SELECT portal.set_hod_leave_delegation(:department,:enabled)",
+                                 {"department": department, "enabled": body.enabled})
+
     @app.get("/api/v1/staff/hr/leave")
     def hr_leave(credentials: Bearer, response: Response, for_review: bool = False):
         response.headers["Cache-Control"] = "no-store"
         with engine.begin() as connection:
-            active_staff(connection, credentials, ("hr",) if for_review else ())
+            active_staff(connection, credentials, ("hr", "hod") if for_review else ())
             return staff_operations.rows(connection, "SELECT * FROM portal.staff_leave_list(:review)",
                                          {"review": for_review})
 
@@ -1112,7 +1133,7 @@ def create_app(
     @app.put("/api/v1/staff/hr/leave/{leave_id}/decision", status_code=204)
     def decide_staff_leave(leave_id: UUID, body: staff_operations.StaffLeaveDecision, credentials: Bearer):
         with engine.begin() as connection:
-            active_staff(connection, credentials, () if body.outcome == "withdrawn" else ("hr",),
+            active_staff(connection, credentials, () if body.outcome == "withdrawn" else ("hr", "hod"),
                          capability=None if body.outcome == "withdrawn" else "staff_leave")
             staff_operations.run(connection, "SELECT portal.decide_staff_leave(:id,:outcome,:reason)",
                                  {"id": leave_id, **body.model_dump()})
@@ -2276,7 +2297,14 @@ def create_app(
                                                     program=program, student=student).items() if value is not None}
         with engine.begin() as connection:
             active_staff(connection, credentials, staff_reporting.REPORTS[report].roles)
-            return staff_reporting.page(connection, report, filters, offset)
+            view = staff_reporting.page(connection, report, filters, offset)
+            if report == "course-students" and view["items"]:
+                contacts = connection.execute(text("SELECT * FROM portal.faculty_report_contacts(:offering,:students)"),
+                    {"offering": offering, "students": [UUID(item["student_id"]) for item in view["items"]]}).all()
+                by_student = {str(student_id): contact for student_id, contact in contacts}
+                for item in view["items"]:
+                    item["chat_contact"] = by_student.get(item["student_id"])
+            return view
 
     @app.get("/api/v1/staff/reports/{report}/export")
     def export_staff_report(report: staff_reporting.Report, credentials: Bearer,
@@ -2388,6 +2416,21 @@ def create_app(
             active_staff(connection, credentials, ("exam_cell",))
             return staff_operations.rows(connection, "SELECT * FROM portal.mark_candidates() LIMIT 200")
 
+    @app.get("/api/v1/staff/marks/grade-policy")
+    def staff_grade_policy(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management", "exam_cell"))
+            return {"bands": connection.scalar(text("SELECT portal.staff_grade_policy()"))}
+
+    @app.put("/api/v1/staff/marks/grade-policy", status_code=204)
+    def update_staff_grade_policy(body: staff_marks.GradePolicy, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",), capability="approval_decisions")
+            staff_operations.run(connection, "SELECT portal.set_staff_grade_policy(CAST(:bands AS jsonb))", {
+                "bands": json.dumps([band.model_dump() for band in sorted(body.bands, key=lambda band: -band.minimum)]),
+            })
+
     @app.post("/api/v1/staff/marks", status_code=204)
     def open_marks_draft(body: staff_marks.MarksDraft, credentials: Bearer):
         with engine.begin() as connection:
@@ -2399,11 +2442,16 @@ def create_app(
     def update_marks(result_id: UUID, offering_id: UUID, body: staff_marks.MarkCommand, credentials: Bearer):
         roles = {"limits": ("exam_cell",), "submit": ("professor", "assistant_professor"),
                  "accept": ("hod", "exam_cell"), "return": ("hod", "exam_cell"), "finalize": ("exam_cell",)}
-        with engine.begin() as connection:
-            active_staff(connection, credentials, roles[body.action], capability="teaching_marks")
-            staff_operations.run(connection,
-                "SELECT portal.change_mark(:result,:offering,:action,:value,:external_limit,:grade)",
-                {"result": result_id, "offering": offering_id, **body.model_dump()})
+        try:
+            with engine.begin() as connection:
+                active_staff(connection, credentials, roles[body.action], capability="teaching_marks")
+                staff_operations.run(connection,
+                    "SELECT portal.change_mark(:result,:offering,:action,:value,:external_limit,:grade)",
+                    {"result": result_id, "offering": offering_id, **body.model_dump()})
+        except IntegrityError as error:
+            if getattr(getattr(error.orig, "diag", None), "constraint_name", None) == "staff_grade_band":
+                raise HTTPException(422, "Grade does not match the institution grading bands.") from None
+            raise
 
     @app.get("/api/v1/staff/exam-cell/offerings")
     def exam_cell_offerings(credentials: Bearer, response: Response):

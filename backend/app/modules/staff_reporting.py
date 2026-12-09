@@ -132,7 +132,7 @@ def page(connection: Connection, report: Report, filters: dict, offset: int) -> 
     fields.extend({
         "course-performance": ("offering_id",), "faculty-allocations": ("offering_id",),
         "student-batches": ("program_id",), "batch-students": ("student_id",),
-        "mentor-alerts": ("student_id",), "mentee-progress": ("student_id",),
+        "mentor-alerts": ("student_id",), "mentee-progress": ("student_id",), "course-students": ("student_id",),
     }.get(report, ()))
     return {
         "title": definition.title,
