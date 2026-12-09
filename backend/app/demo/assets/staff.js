@@ -2604,9 +2604,41 @@ async function staffTasksPanel(role) {
 }
 
 async function teachingFeedbackPanel() {
-  const [courses, faculty] = await Promise.all([api("/teaching-feedback"), api("/faculty-surveys")]);
+  const templatePath = "/faculty-templates";
+  const [courses, faculty, templates] = await Promise.all([
+    api("/teaching-feedback"), api("/faculty-surveys"), api(templatePath),
+  ]);
   panel.replaceChildren(element("h3", "Teaching feedback"),
     element("p", "Course ratings appear after at least five students respond."));
+  if (faculty.length) {
+    const id = crypto.randomUUID();
+    panel.append(form("Publish custom faculty survey", [
+      choices("Faculty and course", "target", faculty.map(row => [
+        row.offering_id + ":" + row.faculty_id, row.faculty + " · " + row.course + " · " + row.term,
+      ])),
+      field("Survey title", "heading"), field("Rating questions, one per line (up to 8)", "questions", "textarea"),
+      field("Last day to respond", "closes", "date"),
+    ], async ({target, heading, questions, closes}) => {
+      const [offering, instructor] = target.split(":");
+      const prompts = questions.split(String.fromCharCode(10)).map(line => line.trim()).filter(Boolean);
+      await api(templatePath, "POST", {id, offering, instructor, heading, prompts, closes});
+      await teachingFeedbackPanel();
+    }));
+  }
+  for (const survey of templates) {
+    const card = element("article");
+    card.append(element("h4", survey.title), element("p", survey.faculty + " · " + survey.course),
+      element("p", "Closes " + survey.closes_on));
+    if (survey.responses === null) card.append(element("p", "Fewer than five responses"));
+    else card.append(element("p", survey.responses + " responses"));
+    const prompts = element("ul");
+    for (const [index, question] of survey.questions.entries()) {
+      const average = survey.averages === null ? "" : " · " + Number(survey.averages[index]).toFixed(2) + " / 5";
+      prompts.append(element("li", question + average));
+    }
+    card.append(prompts);
+    panel.append(card);
+  }
   if (!courses.length) panel.append(element("p", "No published course offerings."));
   for (const course of [...courses, ...faculty]) {
     const card = element("article");

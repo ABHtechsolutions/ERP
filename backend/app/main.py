@@ -850,6 +850,35 @@ def create_app(
             staff_operations.run(connection, "SELECT portal.submit_faculty_survey(:offering,:faculty,:rating)",
                                  {"offering": offering_id, "faculty": faculty_id, "rating": body.rating})
 
+    @app.get("/api/v1/staff/faculty-templates")
+    def management_faculty_templates(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.management_faculty_templates()")
+
+    @app.post("/api/v1/staff/faculty-templates", status_code=204)
+    def publish_faculty_template(body: staff_workflows.FacultyTemplate, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            staff_operations.run(connection, """
+                SELECT portal.publish_faculty_template(:id,:offering,:instructor,:heading,:prompts,:closes)
+            """, body.model_dump())
+
+    @app.get("/api/v1/me/faculty-templates")
+    def student_faculty_templates(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return staff_operations.rows(connection, "SELECT * FROM portal.student_faculty_templates()")
+
+    @app.put("/api/v1/me/faculty-templates/{template_id}", status_code=204)
+    def answer_faculty_template(template_id: UUID, body: staff_workflows.FacultyTemplateAnswers, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            staff_operations.run(connection, "SELECT portal.submit_faculty_template(:id,:scores)",
+                                 {"id": template_id, "scores": body.scores})
+
     @app.get("/api/v1/staff/tasks")
     def staff_tasks(credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"

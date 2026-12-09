@@ -215,3 +215,19 @@ class StaffTask(BaseModel):
 
 class TeachingRating(BaseModel):
     rating: Annotated[int, Field(strict=True, ge=1, le=5)]
+
+
+SurveyPrompt = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class FacultyTemplate(BaseModel):
+    id: UUID
+    offering: UUID
+    instructor: UUID
+    heading: Title
+    prompts: Annotated[list[SurveyPrompt], Field(min_length=1, max_length=8)]
+    closes: date
+
+
+class FacultyTemplateAnswers(BaseModel):
+    scores: Annotated[list[Annotated[int, Field(strict=True, ge=1, le=5)]], Field(min_length=1, max_length=8)]

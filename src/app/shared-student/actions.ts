@@ -196,3 +196,13 @@ export async function submitTeachingRating(id: string, faculty: string | null, f
   const path = faculty ? "/faculty-surveys/" + id + "/" + faculty : "/teaching-feedback/" + id;
   await studentWrite(path, "PUT", { rating }, "feedback");
 }
+
+
+export async function submitFacultyTemplate(id: string, form: FormData) {
+  const scores = form.getAll("score").map(Number);
+  if (!recordId(id) || !scores.length || scores.length > 8 ||
+      scores.some(score => !Number.isInteger(score) || score < 1 || score > 5)) {
+    redirect(sessionPath + "?view=feedback&update=invalid");
+  }
+  await studentWrite("/faculty-templates/" + id, "PUT", { scores }, "feedback");
+}

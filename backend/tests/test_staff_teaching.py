@@ -393,6 +393,26 @@ def test_curriculum_attendance_and_course_discussions():
         assert client.get(faculty_report, headers=teacher).status_code == 403
         assert client.get(faculty_report, headers=manager).json()[0]["responses"] is None
 
+        template_id = str(uuid4())
+        management_templates = "/api/v1/staff/faculty-templates"
+        student_templates = "/api/v1/me/faculty-templates"
+        template = {"id": template_id, "offering": str(offering), "instructor": str(faculty),
+                    "heading": "Midterm teaching survey", "prompts": ["Clarity", "Learning support"],
+                    "closes": "2099-12-31"}
+        assert client.post(management_templates, headers=teacher, json=template).status_code == 403
+        assert client.post(management_templates, headers=manager,
+                           json={**template, "instructor": str(uuid4())}).status_code == 404
+        assert client.post(management_templates, headers=manager, json=template).status_code == 204
+        assert client.post(management_templates, headers=manager, json=template).status_code == 204
+        [student_template] = client.get(student_templates, headers=student).raise_for_status().json()
+        assert student_template["questions"] == template["prompts"] and not student_template["submitted"]
+        answer = student_templates + "/" + template_id
+        assert client.put(answer, headers=student, json={"scores": [4]}).status_code == 422
+        assert client.put(answer, headers=student, json={"scores": [4, 3]}).status_code == 204
+        assert client.put(answer, headers=student, json={"scores": [4, 3]}).status_code == 204
+        assert client.put(answer, headers=student, json={"scores": [4, 4]}).status_code == 409
+        assert client.get(management_templates, headers=manager).json()[0]["averages"] is None
+
         with owner.begin() as connection:
             program_id = connection.scalar(text(
                 "SELECT program_id FROM portal.students WHERE (institution_id,user_id)=(:campus,:learner)"
@@ -414,6 +434,12 @@ def test_curriculum_attendance_and_course_discussions():
                 connection.execute(text("""
                     INSERT INTO portal.faculty_ratings VALUES(:campus,:offering,:faculty,:learner,4)
                 """), {**params, "faculty": faculty})
+                connection.execute(text("""
+                    INSERT INTO portal.faculty_template_answers VALUES(:campus,:template,:learner,ARRAY[5,4])
+                """), {**params, "template": template_id})
+        [template_result] = client.get(management_templates, headers=manager).raise_for_status().json()
+        assert template_result["responses"] == 5
+        assert [float(value) for value in template_result["averages"]] == [4.8, 3.8]
         [faculty_aggregate] = client.get(faculty_report, headers=manager).raise_for_status().json()
         assert faculty_aggregate["faculty_id"] == str(faculty)
         assert faculty_aggregate["responses"] == 5 and float(faculty_aggregate["mean_rating"]) == 3.8
