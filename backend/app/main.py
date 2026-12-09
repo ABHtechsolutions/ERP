@@ -53,7 +53,8 @@ def private_pdf(pdf: bytes, filename: str) -> Response:
 
 
 def create_app(
-    database_url: str | None = None, jwt_secret: str | None = None, *, demo_enabled: bool | None = None
+    database_url: str | None = None, jwt_secret: str | None = None, *, demo_enabled: bool | None = None,
+    staff_ui_enabled: bool = False
 ) -> FastAPI:
     if database_url is None or jwt_secret is None:
         load_dotenv()
@@ -88,7 +89,7 @@ def create_app(
         staff_mfa.key()
 
     app = FastAPI(title="ABH Student Portal API", version="0.1.0", lifespan=lifespan)
-    if demo_enabled or limited_launch or walkthrough:
+    if demo_enabled or limited_launch or walkthrough or staff_ui_enabled:
         demo_root = Path(__file__).with_name("demo")
         app.mount("/demo/assets", StaticFiles(directory=demo_root / "assets"), name="demo_assets")
 
@@ -108,7 +109,7 @@ def create_app(
         @app.get("/demo/staff", include_in_schema=False)
         def staff_demo():
             page = (demo_root / "staff.html").read_text(encoding="utf-8")
-            if limited_launch:
+            if limited_launch or staff_ui_enabled:
                 page = page.replace("Local demo · Fictional data", "Staff workspace")
             if walkthrough:
                 page = page.replace('<body class="staff-page">', '<body class="staff-page" data-walkthrough="true">')

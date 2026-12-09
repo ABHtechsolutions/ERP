@@ -16,3 +16,16 @@ def test_hosted_pooler_uses_restricted_role_and_tls():
         make_engine('postgresql+psycopg://portal_app:synthetic@db.zqsmzkvgwnaqumweumxj.supabase.co/postgres')
     with pytest.raises(ValueError, match='portal_app'):
         make_engine('postgresql+psycopg://portal_app.zqsmzkvgwnaqumweumxj:synthetic@untrusted.example/postgres?sslmode=require')
+
+
+def test_staff_ui_can_be_served_without_enabling_demo_authentication():
+    import secrets
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    app = create_app('postgresql+psycopg://portal_app@127.0.0.1:1/not_connected',
+                     secrets.token_urlsafe(48), demo_enabled=False, staff_ui_enabled=True)
+    with TestClient(app) as client:
+        page = client.get('/demo/staff')
+        assert page.status_code == 200
+        assert 'Staff workspace' in page.text
+        assert client.get('/demo/assets/staff.js').status_code == 200
