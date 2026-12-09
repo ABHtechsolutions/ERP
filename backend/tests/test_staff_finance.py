@@ -163,7 +163,9 @@ def test_invoice_concession_refund_and_shared_balance():
         assert client.put(policy,headers=manager,json={"enabled":True}).status_code == 204
         assert client.get(policy,headers=foreign_manager).json() == {"enabled":False}
         with owner.begin() as connection:
-            connection.execute(text("UPDATE portal.fee_invoices SET due_on=current_date-1 WHERE id=:id"),
+            connection.execute(text("""UPDATE portal.fee_invoices f SET due_on=(statement_timestamp() AT TIME ZONE
+                coalesce((SELECT timezone FROM portal.academic_settings a WHERE a.institution_id=f.institution_id),'UTC'))::date-1
+                WHERE f.id=:id"""),
                                {"id":second["id"]})
             assert connection.scalar(text("SELECT portal.deliver_scheduled_fee_reminders()")) == 1
             assert connection.scalar(text("SELECT portal.deliver_scheduled_fee_reminders()")) == 0

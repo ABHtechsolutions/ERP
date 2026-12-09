@@ -2,13 +2,33 @@ from uuid import UUID
 
 from sqlalchemy import Connection, create_engine, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.pool import NullPool
 
 
 def make_engine(database_url: str):
     url = make_url(database_url)
-    if url.drivername != "postgresql+psycopg" or url.username != "portal_app":
-        raise ValueError("The API must use the PostgreSQL portal_app role")
-    return create_engine(url, pool_pre_ping=True)
+    host = (url.host or '').lower()
+    supabase_pool = host.endswith('.pooler.supabase.com')
+    username = url.username or ''
+    # Supavisor selects the project using a role.project-ref login. The effective
+    # PostgreSQL role must still be the restricted portal_app role.
+    restricted_login = username == 'portal_app' or (
+        supabase_pool and username.startswith('portal_app.')
+        and len(username.split('.', 1)[1]) == 20
+        and username.split('.', 1)[1].isalnum()
+    )
+    if url.drivername != 'postgresql+psycopg' or not restricted_login:
+        raise ValueError('The API must use the PostgreSQL portal_app role')
+    local = url.host in (None, 'localhost', '127.0.0.1', '::1')
+    if not local and url.query.get('sslmode') not in ('require', 'verify-ca', 'verify-full'):
+        raise ValueError('Hosted PostgreSQL requires an explicit TLS sslmode')
+    options = {'pool_pre_ping': True, 'connect_args': {'connect_timeout': 5}}
+    if supabase_pool:
+        # Let Supavisor manage server connections; transaction-mode poolers cannot
+        # safely reuse psycopg prepared statements across server connections.
+        options['poolclass'] = NullPool
+        options['connect_args']['prepare_threshold'] = None
+    return create_engine(url, **options)
 
 
 def set_identity(connection: Connection, institution_id: UUID, user_id: UUID) -> None:
@@ -17,5 +37,5 @@ def set_identity(connection: Connection, institution_id: UUID, user_id: UUID) ->
             SELECT set_config('portal.institution_id', :institution, true),
                    set_config('portal.user_id', :student_user, true)
         """),
-        {"institution": str(institution_id), "student_user": str(user_id)},
+        {'institution': str(institution_id), 'student_user': str(user_id)},
     )

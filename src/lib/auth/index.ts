@@ -1,4 +1,5 @@
 import "server-only";
+import { dataMode, assertLegacyDataAccess } from "../data/mode.ts";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
@@ -58,6 +59,7 @@ export type Context = { student: Row<"students">; db: Reader };
 
 /** The signed-in student and a database handle limited to their records. */
 export const getContext = cache(async (): Promise<Context | null> => {
+  if (dataMode() === "shared") return null;
   let id: string | null;
   let db: Reader;
   if (isSupabase()) {
@@ -103,6 +105,7 @@ export async function signIn(collegeId: string, password: string): Promise<strin
 }
 
 export async function signOut() {
+  assertLegacyDataAccess();
   if (isSupabase()) await (await supabaseSession()).auth.signOut();
   (await cookies()).delete(SESSION_COOKIE);
 }
@@ -128,6 +131,7 @@ export async function requestPasswordReset(collegeId: string) {
 }
 
 export async function resetPassword(token: string, password: string): Promise<string | null> {
+  assertLegacyDataAccess();
   if (isSupabase()) {
     // The email link has already signed the student in through /auth/callback.
     // An ordinary session is not enough: changing a password there needs the current one.
@@ -153,6 +157,7 @@ export async function resetPassword(token: string, password: string): Promise<st
 }
 
 export async function changePassword(student: Row<"students">, current: string, next: string): Promise<string | null> {
+  assertLegacyDataAccess();
   if (isSupabase()) {
     const client = await supabaseSession();
     if ((await client.auth.signInWithPassword({ email: student.email, password: current })).error) return "Your current password is incorrect.";
