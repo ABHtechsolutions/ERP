@@ -256,6 +256,50 @@ function reset() {
   setScreen(false);
 }
 
+async function completeStaffLogin(tokens) {
+  access = tokens.access_token;
+  refresh = tokens.refresh_token;
+  const data = await api("/workspace");
+  render(data);
+  if (data.roles.length === 1) await selectRole(data.roles[0].id);
+  login.reset();
+  factorRow.hidden = true;
+  login.elements.factor.disabled = true;
+  setPasswordVisibility(false);
+  setScreen(true);
+  if (data.roles.length === 1) {
+    dashboard.tabIndex = -1;
+    dashboard.focus();
+  } else roles.focus();
+}
+
+async function setupStaffSso() {
+  const {institution} = await api("/auth/oidc");
+  if (!institution) return;
+  const link = element("a", "Sign in with " + institution + " SSO");
+  link.href = "/api/v1/staff/auth/oidc/start";
+  login.after(link);
+  const query = new URLSearchParams(window.location.search);
+  if (query.get("sso") !== "1") return;
+  window.history.replaceState(null, "", window.location.pathname);
+  const finish = async factor => completeStaffLogin(await api("/auth/oidc/finish", "POST", {factor}));
+  try {
+    await finish(null);
+  } catch (error) {
+    message.textContent = error.message;
+    if (error.status !== 428) return;
+    const challenge = form("Verify Staff SSO", [field("Authenticator or recovery code", "factor")], async data => {
+      try {
+        await finish(data.factor);
+      } finally {
+        challenge.remove();
+      }
+    });
+    link.before(challenge);
+    challenge.querySelector("input").focus();
+  }
+}
+
 login.addEventListener("submit", async (event) => {
   event.preventDefault();
   message.textContent = "";
@@ -264,20 +308,7 @@ login.addEventListener("submit", async (event) => {
   message.textContent = "";
   try {
     const tokens = await api("/auth/login", "POST", Object.fromEntries(new FormData(login)));
-    access = tokens.access_token;
-    refresh = tokens.refresh_token;
-    const data = await api("/workspace");
-    render(data);
-    if (data.roles.length === 1) await selectRole(data.roles[0].id);
-    login.reset();
-    factorRow.hidden = true;
-    login.elements.factor.disabled = true;
-    setPasswordVisibility(false);
-    setScreen(true);
-    if (data.roles.length === 1) {
-      dashboard.tabIndex = -1;
-      dashboard.focus();
-    } else roles.focus();
+    await completeStaffLogin(tokens);
   } catch (error) {
     if (error.status === 428) {
       factorRow.hidden = false;
@@ -2649,3 +2680,5 @@ async function teachingFeedbackPanel() {
     panel.append(card);
   }
 }
+
+setupStaffSso().catch(() => {});

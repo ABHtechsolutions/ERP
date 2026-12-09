@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Path as ApiPath, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -22,7 +22,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import make_engine, set_identity
 from app.core.pdf import text_pdf
-from app.modules import staff_action_policy, staff_reporting, student_campus
+from app.modules import staff_action_policy, staff_oidc, staff_reporting, student_campus
 from app.modules import academic_records, account_setup, admissions, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, management_analytics, notifications, quizzes, staff, staff_accounts, staff_exams, staff_finance, staff_marks, staff_mfa, staff_operations, staff_teaching, staff_workflows, student_documents, student_services, students, support
 
 bearer = HTTPBearer(auto_error=False)
@@ -206,6 +206,45 @@ def create_app(
         ):
             raise HTTPException(412, "Set up your authenticator before opening Staff tools.")
         return identity
+
+    oidc_provider = staff_oidc.Provider.configured() if limited_launch else None
+
+    @app.get("/api/v1/staff/auth/oidc")
+    def staff_oidc_status(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return {"institution": oidc_provider.institution if oidc_provider else None}
+
+    @app.get("/api/v1/staff/auth/oidc/start")
+    def staff_oidc_start():
+        if oidc_provider is None:
+            raise HTTPException(404, "Staff SSO is unavailable")
+        location, cookie = staff_oidc.start(oidc_provider, secret)
+        response = RedirectResponse(location, status_code=303, headers={"Cache-Control": "no-store"})
+        response.set_cookie(staff_oidc.STATE_COOKIE, cookie, max_age=300, secure=True, httponly=True, samesite="lax")
+        response.delete_cookie(staff_oidc.GRANT_COOKIE, secure=True, httponly=True)
+        return response
+
+    @app.get(staff_oidc.CALLBACK)
+    def staff_oidc_callback(request: Request, code: Annotated[str, Query(max_length=4096)],
+                            state: Annotated[str, Query(max_length=64)]):
+        if oidc_provider is None:
+            raise HTTPException(404, "Staff SSO is unavailable")
+        grant = staff_oidc.callback(engine, oidc_provider, secret, request.cookies.get(staff_oidc.STATE_COOKIE), code, state)
+        response = RedirectResponse("/demo/staff?sso=1", status_code=303, headers={
+            "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+        })
+        response.delete_cookie(staff_oidc.STATE_COOKIE, secure=True, httponly=True)
+        response.set_cookie(staff_oidc.GRANT_COOKIE, grant, max_age=180, secure=True, httponly=True, samesite="strict")
+        return response
+
+    @app.post("/api/v1/staff/auth/oidc/finish", response_model=auth.Tokens)
+    def staff_oidc_finish(body: staff_oidc.Finish, request: Request, response: Response):
+        if oidc_provider is None:
+            raise HTTPException(404, "Staff SSO is unavailable")
+        response.headers["Cache-Control"] = "no-store"
+        tokens = staff_oidc.finish(engine, oidc_provider, secret, request.cookies.get(staff_oidc.GRANT_COOKIE), body.factor)
+        response.delete_cookie(staff_oidc.GRANT_COOKIE, secure=True, httponly=True)
+        return tokens
 
     @app.post("/api/v1/staff/auth/login", response_model=auth.Tokens)
     def staff_login(body: auth.StaffLogin, request: Request, response: Response):
