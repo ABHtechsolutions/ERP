@@ -12,7 +12,9 @@ export function backendRequest(path: string, options: RequestInit = {}) {
   ) {
     throw new Error("The shared backend requires HTTPS or a loopback HTTP address.");
   }
-  return fetch(new URL("/api/v1" + path, base), {
+  // Relative URL so a path prefix on the bound service URL is kept (an absolute "/api/v1" would drop it).
+  base.pathname = base.pathname.replace(/\/?$/, "/");
+  return fetch(new URL("api/v1" + path, base), {
     ...options, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(5000),
   });
 }
