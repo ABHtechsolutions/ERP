@@ -20,7 +20,7 @@ export default async function SharedStudent({ searchParams }: {
   if (token && response?.ok) {
     return <main className="mx-auto grid min-h-dvh max-w-5xl content-start gap-4 p-6">
       <h1 className="text-3xl font-light">{views[view]}</h1>
-      <nav aria-label="Shared Student screens" className="flex flex-wrap gap-x-4">
+      <nav aria-label="Student screens" className="flex flex-wrap gap-x-4">
         {Object.entries(views).map(([key, label]) => <Link key={key} className={button.text}
           aria-current={view === key ? "page" : undefined} href={viewLink(key as View)}>{label}</Link>)}
       </nav>
@@ -28,15 +28,18 @@ export default async function SharedStudent({ searchParams }: {
       {update === "saved" && <Notice tone="green" title="Saved" />}
       {update === "invalid" && <Notice tone="red" title="Check your entries or attached file" />}
       {update === "failed" && <Notice tone="red" title="Could not save. Check your access and try again." />}
-      {unsupported === "1" && <Notice tone="neutral" title="That screen is unavailable in shared mode">Choose a connected Student screen from the menu.</Notice>}
+      {unsupported === "1" && <Notice tone="neutral" title="That screen is not available yet">Choose a connected Student screen from the menu.</Notice>}
       <StudentView view={view} id={id} lessonId={lesson} token={token} query={typeof q === "string" ? q.trim().slice(0, 80) : ""} />
     </main>;
   }
 
   const unavailable = error === "2" || Boolean(token && response?.status !== 401 && error !== "1");
   return <main className="mx-auto grid min-h-dvh max-w-md content-center gap-5 p-6">
-    <h1 className="text-3xl font-light">Shared Student Portal</h1>
-    {unavailable && <Notice tone="red" title="Backend unavailable">Try again when the shared backend is reachable.</Notice>}
+    <header>
+      <h1 className="text-3xl font-light tracking-tight">Welcome back</h1>
+      <p className="mt-2 text-muted">Sign in with your institution code and your email or roll number.</p>
+    </header>
+    {unavailable && <Notice tone="red" title="Backend unavailable">Try again in a few minutes.</Notice>}
     {error === "1" && <Notice tone="red" title="Sign-in failed">Check your institution code and Student credentials.</Notice>}
     <form action={sharedSignIn} className="grid w-full gap-4">
       <label>Institution code<input className="block w-full rounded border border-line p-2" name="institution" autoComplete="organization" required maxLength={64} /></label>
