@@ -56,9 +56,9 @@ Original login and logout; dashboard and Academics navigation; courses and lesso
 | Events/clubs | Original events, clubs, memberships and participation certificates lack matching shared workflows. |
 | Scholarships | Original scholarship applications lack matching shared workflows. |
 | Mentor meetings | Original appointment slots and booking workflow lack matching shared endpoints. |
-| Survey UI | Existing Staff survey endpoints still need the original Student survey-screen adapter. |
+| Survey UI | Course, instructor and custom-template feedback are connected and verified through the original UI; existing aggregate privacy thresholds retained. |
 | Dashboard previews | Some legacy previews remain unavailable; the dashboard explicitly identifies this. Dedicated connected screens may contain records absent from a preview. |
-| Support | Creation/history connected; original screen does not yet expose all reply, closure and feedback actions. Routing must have an authorized responder. |
+| Support | Creation, history, Student reply, resolution confirmation and feedback are connected and verified. Routing/SLA policies and optional attachments remain separate acceptance items. |
 | Logistics | Shared allocations and charges connected; original outpass, mess-menu and complaint screens have no matching adapters. |
 | Profile | Department/section/batch/DOB/blood group/ID expiry and emergency-contact name/relation are not exposed by the shared profile API; no values are manufactured. |
 | Assignment receipts | Student API does not expose submitted-file size/download or grading timestamp. Receipt and grade remain visible. Ambiguous course-code/offering matches fail closed. |

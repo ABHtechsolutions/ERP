@@ -1,7 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { ActionButton, ActionForm } from "@/components/client";
-import { ListOr, PageHeader, Row, Section, Status, button, Notice } from "@/components/ui";
+import { Disclosure, ListOr, PageHeader, Row, Section, Status, button, Notice } from "@/components/ui";
 import { studentApi, type PublishedResult } from "@/lib/portal/student-api";
 import { fmtDate,fmtDateTime } from "@/lib/domain/dates";
 import { rupees } from "@/lib/domain/money";
@@ -81,10 +81,14 @@ export async function SharedLeave(){
 }
 export async function SharedSupport(){
   const list=await studentApi<Array<{id:string}>>("/me/support");
-  const tickets=await Promise.all(list.map(t=>studentApi<{id:string;subject:string;category:string;body:string;status:string;created_at:string;messages:Array<{detail:string;action:string;created_at:string;from_student:boolean}>}>(`/me/support/${t.id}`)));
+  const tickets=await Promise.all(list.map(t=>studentApi<{id:string;subject:string;category:string;body:string;status:string;feedback:string|null;created_at:string;messages:Array<{detail:string;action:string;created_at:string;from_student:boolean}>}>(`/me/support/${t.id}`)));
   const operation=randomUUID();
   return <><PageHeader title="Help" back={{href:"/more",label:"More"}}/>
-    <Section title="Help tickets"><ListOr items={tickets} empty="No tickets" render={t=><Section key={t.id} title={t.subject}><p className="text-muted">{t.category} · {t.status} · {fmtDate(t.created_at)}</p><p className="mt-3">{t.body}</p>{t.messages.map((m,i)=><p key={i} className="mt-3 text-muted">{m.from_student?"You":"Staff"} · {m.action} · {m.detail}</p>)}</Section>}/></Section>
+    <Section title="Help tickets"><ListOr items={tickets} empty="No tickets" render={t=><Section key={t.id} title={t.subject}><p className="text-muted">{t.category} · {t.status} · {fmtDate(t.created_at)}</p><p className="mt-3">{t.body}</p>{t.messages.map((m,i)=><p key={i} className="mt-3 text-muted">{m.from_student?"You":"Staff"} · {m.action} · {m.detail}</p>)}
+      {t.status==="in_progress"&&<Disclosure label="Reply"><ActionForm form="portalTicketAction" hidden={{ticketId:t.id,action:"reply",operationKey:randomUUID()}}/></Disclosure>}
+      {t.status==="resolved"&&<Disclosure label="Confirm resolution"><ActionForm form="portalTicketAction" hidden={{ticketId:t.id,action:"closed",operationKey:randomUUID()}} submitLabel="Confirm and close" defaults={{detail:"I confirm that this issue is resolved."}}/></Disclosure>}
+      {t.status==="closed"&&(t.feedback?<p className="mt-3 text-muted">Your feedback: {t.feedback}</p>:<Disclosure label="Leave feedback"><ActionForm form="portalTicketAction" hidden={{ticketId:t.id,action:"feedback",operationKey:randomUUID()}}/></Disclosure>)}
+      </Section>}/></Section>
     <Section title="Raise a ticket"><ActionForm key={operation} form="ticket" hidden={{operationKey:operation}} options={{category:["academic","fees","hostel","technical","certificate"].map(value=>({value,label:value}))}}/></Section>
   </>;
 }

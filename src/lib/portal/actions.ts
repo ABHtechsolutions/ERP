@@ -18,6 +18,27 @@ export async function portalForm(key:string,values:Record<string,unknown>,form:F
     return id;
   };
   switch(key){
+    case "portalTicketAction":
+      await portalJson(`/me/support/${encodeURIComponent(text("ticketId"))}/actions`,token,json("POST",{id:operation(),action:text("action"),detail:text("detail")}));
+      return {message:text("action")==="closed"?"Resolution confirmed. Ticket closed.":text("action")==="feedback"?"Support feedback saved.":"Reply sent."};
+    case "portalSurvey":{
+      const kind=text("kind"),target=encodeURIComponent(text("target"));
+      let count=1;
+      if(kind==="template"){
+        const templates=await portalJson<Array<{id:string;questions:string[]}>>("/me/faculty-templates",token);
+        const survey=templates.find(s=>s.id===text("target"));
+        if(!survey)throw new UserError("This survey is no longer available.");
+        count=survey.questions.length;
+      }
+      const scores=Array.from({length:count},(_,i)=>{
+        const value=String(form.get("score_"+i)??"");
+        if(!/^[1-5]$/.test(value))throw new UserError("Choose a rating from 1 to 5 for every question.");
+        return Number(value);
+      });
+      const path=kind==="template"?`/me/faculty-templates/${target}`:kind==="faculty"?`/me/faculty-surveys/${target}/${encodeURIComponent(text("faculty"))}`:`/me/teaching-feedback/${target}`;
+      await portalJson(path,token,json("PUT",kind==="template"?{scores}:{rating:scores[0]}));
+      return {message:"Feedback submitted."};
+    }
     case "portalPassword":{
       const error=await fastapiChangePassword(text("current"),text("password"));if(error)throw new UserError(error);
       return {message:"Password changed. Sign in again.",redirect:"/login"};
@@ -103,6 +124,6 @@ export async function portalAction(name:string,id:string):Promise<Done>{
   }
 }
 export function portalError(error:unknown):never {
-  if(error instanceof PortalApiError)throw new UserError(error.status===409?"This action is no longer available. Refresh and try again.":error.status===422?"Check the submitted details. The backend rejected this request.":error.message);
+  if(error instanceof PortalApiError)throw new UserError(error.status===401?"Your session has ended. Sign in again.":error.status===409?"This action is no longer available. Refresh and try again.":error.status===422?"Check the submitted details. The backend rejected this request.":error.message);
   throw error;
 }

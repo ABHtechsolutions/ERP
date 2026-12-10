@@ -91,3 +91,29 @@ Management can set a flat amount per booking or a daily rate per room or route, 
 HR can opt a calendar year into annual leave carryover. The synthetic form suggests a five-day cap and March 31 expiry, inclusive. Carryover uses unused regular allocation from the preceding year and does not compound. The receiving year needs a regular allocation record. Approvals apply carryover only to eligible leave days on or before expiry. The existing balance screen shows regular allocations and total approved usage.
 
 Management can choose calendar-month billing for a room or route. The booking creates a prorated first-month invoice and snapshots the monthly rate and due offset. The worker issues subsequent calendar-month invoices, prorates the final month to the recorded departure date, and advances the cursor in the same transaction. Existing invoices remain intact. Releases or credits affecting an already issued invoice use the existing Finance workflow. Grant the isolated worker execution on `portal.bill_monthly_logistics()` and run it with `--monthly-logistics`.
+
+## 10 December 2026: completion integration review
+
+The 42-page finalized PDF is the requirements reference; the atomic inventory is `portal-completion-checklist.json`. Earlier status prose does not establish acceptance. Existing portal entities remain shared. No owner credentials belong in application code or browser configuration.
+
+### Original Student UI adapters (no migration)
+
+- Feedback uses the existing `teaching_feedback`, `faculty_ratings`, `faculty_templates` and `faculty_template_answers` records and 0073–0075 scoped functions. Account identity enforces one response; Management aggregate reports remain suppressed below five respondents. Custom question counts are read from the authenticated eligible template, not accepted from a hidden browser count. Survey writes go through the existing APIs.
+- Support reply, resolution confirmation and feedback use the existing `support_tickets` and append-only `support_events` state machine. Student UI exposes reply only while in progress, closure only after Staff resolution, and one feedback entry after closure. The backend rechecks ownership and state, using a stable operation UUID for retries.
+- A separately labeled synthetic QA Student is enrolled in existing test offerings for one-time survey acceptance; the four tester credentials and response slots are preserved. Technical support routing in the reserved synthetic institution targets the already authorized Support tester. No original Mac database connection is used.
+
+### Preserved older integration work: proposed import, not deployed
+
+The dirty `integration/abh-erp-shared-backend` worktree was snapshotted privately without altering its files. Its proposed 0081–0087 chain must pass clean-install, integration and restore tests before any hosted test upgrade:
+
+| Revision | Shared records and behavior | Scope and acceptance gate |
+|---|---|---|
+| 0081 | Admission readiness, counselor selection and existing program/offering enrollment setup | Management routes counselors; assigned Admissions reads readiness; coordinator sets authorized offerings; no duplicate Student conversion |
+| 0082 | Existing support category routes and responder grants | Management configures active institutional Support responders; ticket creation and escalation still enforce category and actor scope |
+| 0083 | Program-to-department mapping, academic sections and membership links to existing Students | Management controls program department; department-scoped coordinator administers sections; match program/semester and reject foreign IDs |
+| 0084 | Department targeting over the authoritative program/department mapping | Management and scoped publishers retain audience approval, recipient and export checks |
+| 0085 | Opted-in external fee email policy, consent and delivery records against existing debt | No delivery without Student consent, institution enablement and outstanding balance; stable retries and reports; synthetic mail before production |
+| 0086 | Interview calendar delivery state over existing interview records | Revision/cancellation-aware retries; scoped reporting; synthetic adapter before any live calendar credentials |
+| 0087 | Existing legacy decision audit | Actor, record, outcome and timestamp coverage without publishing secrets or unapproved IP/device data |
+
+Import review must preserve the current bounded three-connection Supabase pool, hidden SQL parameters, local Staff UI flag, original UI adapters, session-expiry handling, and the unchanged password/MFA policy for the four tester accounts. The hosted test database currently remains on 0080 until the review and isolated tests pass. Live provider verification remains open per `production-dependencies.md`.

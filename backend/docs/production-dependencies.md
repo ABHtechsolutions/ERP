@@ -1,0 +1,21 @@
+# Production inputs and policy acceptance
+
+Local implementation and synthetic checks continue while these inputs remain unavailable. These are open acceptance dependencies, not permission to silently choose live providers or institutional rules. Never put secret values in this file or Git.
+
+| Dependency | Exact input required | Local verification allowed | Production acceptance |
+|---|---|---|---|
+| Staff OIDC | Issuer/discovery URL, client ID, privately configured client secret, registered redirect URI, allowed tenant/domain, verified staff issuer/subject links, account-linking approval policy | Existing signed test identity provider; expiry, nonce/replay, tenant mismatch, revoked links/roles | Real institution login and revocation must pass |
+| Student SSO | Explicit enablement and Student linking policy; provider registration and redirect URI | Password entry remains functional; do not reuse Staff grants for Students | Student-specific linking and institution isolation required |
+| Email | Verified sending domain/mailbox, TLS SMTP host/port, username/password via private configuration, sender address, public invitation/recovery URL | Synthetic capture transport/outbox; failure and retry tests | Deliver invitation, recovery, applicant, guardian and reminder messages to approved test recipients |
+| Interview calendar | Provider/account, calendar URL/ID, privately supplied credentials, write/delete permissions, timezone and cancellation policy | Stable ICS identity/revision; synthetic sync adapter | Actual create/reschedule/cancel, retry and duplicate prevention |
+| Payments | Selected gateway sandbox account, private sandbox credentials/webhook signing secret, approved return/webhook URLs, currency and reconciliation/refund policy | Existing offline ledger workflows; local sandbox only | Signed duplicate/out-of-order events, settlement/refund and balance reconciliation |
+| SMS/WhatsApp | Approved provider and sandbox, sender/channel registration, template IDs, consent/opt-out rules, quiet hours and frequency cap | Private synthetic delivery only | Approved recipient delivery, callback authentication and retry safety |
+| Grading | GPA scale, credit weights, internal/external/practical components, pass/promotion rules, rounding and revaluation policy | Explicitly labeled synthetic rules; existing published GPA is displayed rather than fabricated | Institution approves formulas and boundary examples |
+| Attendance | Minimum, treatment/credit for late/excused classes, correction authority and alert rules | Existing configured shared attendance credit calculations | Approved policy and correction/alert boundary tests |
+| Leave | Leave types, entitlement period, business days/holidays, carryover cap/expiry, approval/delegation and payroll impact | Institution-scoped synthetic defaults | HR-approved calendar/year-boundary examples |
+| Hostel/transport fees | Rate basis, effective dates, stop prices, proration, cancellation/credit rules, recurring schedule | Existing synthetic flat/daily/monthly snapshots and isolated scheduler checks | Approved invoices across rate changes and cancellation |
+| Support | Category responders, escalation/transfer policy, SLA, closure/feedback permissions and sensitive complaint handling | Assigned synthetic responder and technical ticket; no sensitive real cases | Institution approves routing and sensitive-case handling |
+| Audit/privacy | Retention duration, deletion/legal hold rules, allowed IP/device attribution, authorized auditors, survey privacy threshold | Existing scoped audit and aggregate suppression; avoid additional personal telemetry | Approved policy, retention job and access/export tests |
+| Deployment | Approved host/domain, TLS certificate/termination, secret store, service identity, database access policy, backup destination/retention, monitoring/alerts and job owner | Mac localhost background services; disposable databases and restore tests | Target-environment HTTPS, monitoring, scheduler and backup/restore acceptance |
+
+Only the dedicated synthetic Supabase project is used for identified hosted acceptance. Original Mac PostgreSQL and GitHub main remain outside the implementation/deployment target.

@@ -1,5 +1,5 @@
 import {dataMode} from "@/lib/data/mode";
-import {UnavailableScreen} from "@/features/portal/unavailable";
+import {SharedFeedback} from "@/features/portal/feedback";
 import type { Metadata } from "next";
 import { ActionForm } from "@/components/client";
 import { Disclosure, List, PageHeader, Row, Status } from "@/components/ui";
@@ -9,7 +9,7 @@ import { fmtDate } from "@/lib/domain/dates";
 export const metadata: Metadata = { title: "Feedback" };
 
 export default async function Feedback() {
-  if(dataMode() === "fastapi")return <UnavailableScreen title="Feedback and surveys" reason="The existing Staff survey APIs still need an adapter for this Student survey screen."/>;
+  if(dataMode() === "fastapi")return <SharedFeedback/>;
   const [surveys, completions, courses] = await Promise.all([load("surveys"), load("survey_completions"), load("courses")]);
   const course = byId(courses);
   const done = new Set(completions.map((c) => c.survey_id));

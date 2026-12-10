@@ -1,0 +1,41 @@
+{
+  "runid": 1796885814545,
+  "title": "Synthetic survey UI QA 1796885814545",
+  "target": "fdf614d9-2603-425b-b97f-400412e3db82:c54c60d6-a06a-46ac-bc17-5f56aab0a897",
+  "ids": {
+    "course": {
+      "target": "056e524d-7ae9-420a-bf5b-8ac4bb3cafb0"
+    },
+    "faculty": {
+      "target": "056e524d-7ae9-420a-bf5b-8ac4bb3cafb0",
+      "faculty": "c54c60d6-a06a-46ac-bc17-5f56aab0a897"
+    },
+    "template": {
+      "target": "184c0f5b-906d-41e7-970e-4f2371f63f9f"
+    }
+  },
+  "qa_user_id": "18579b2d-f6df-4375-9a75-98846ad22ea9",
+  "status": "PASS",
+  "checks": [
+    {
+      "check": "Management publishes custom faculty survey through normal UI",
+      "status": "PASS"
+    },
+    {
+      "check": "Student course response saved and marked submitted",
+      "status": "PASS"
+    },
+    {
+      "check": "Student faculty response saved and marked submitted",
+      "status": "PASS"
+    },
+    {
+      "check": "Student template response saved and marked submitted",
+      "status": "PASS"
+    },
+    {
+      "check": "Survey completion persists after full reload",
+      "status": "PASS"
+    }
+  ]
+}

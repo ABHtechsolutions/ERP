@@ -1,0 +1,27 @@
+{
+  "runid": 1796885695610,
+  "subject": "Synthetic support UI QA 1796885431208",
+  "status": "PASS",
+  "checks": [
+    {
+      "check": "Student reads Staff reply and submits follow-up",
+      "status": "PASS"
+    },
+    {
+      "check": "Staff resolves ticket after Student follow-up",
+      "status": "PASS"
+    },
+    {
+      "check": "Student confirms resolution and closes ticket",
+      "status": "PASS"
+    },
+    {
+      "check": "Student feedback persists after reload",
+      "status": "PASS"
+    },
+    {
+      "check": "Closed-ticket feedback visible to assigned Support staff",
+      "status": "PASS"
+    }
+  ]
+}

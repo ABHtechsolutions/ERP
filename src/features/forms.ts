@@ -29,6 +29,8 @@ export const REQUEST_KINDS = ["Bonafide certificate", "Transfer certificate", "C
 export const DOCUMENT_KINDS = ["Marksheet", "Income certificate", "Identity proof", "Résumé", "Medical certificate", "Other"];
 
 export const forms = {
+  portalTicketAction: define("Send",z.object({ticketId:z.uuid(),action:z.enum(["reply","closed","feedback"]),detail:z.string().trim().min(1,"Enter a message.").max(1000)}),[{name:"detail",label:"Message",type:"textarea"}]),
+  portalSurvey: define("Submit feedback",z.object({kind:z.enum(["course","faculty","template"]),target:z.uuid(),faculty:z.uuid().optional()}),[]),
   portalPreferences: define("Save settings",z.object({email_notifications:checkbox,sms_notifications:checkbox}),[{name:"email_notifications",label:"Email notifications",type:"checkbox"},{name:"sms_notifications",label:"SMS notifications",type:"checkbox"}]),
   portalPassword: define("Change password",z.object({current:required("your current password",256),password:z.string().min(12,"Use at least 12 characters.").max(256),confirm:z.string()}).refine(samePasswords,mismatch),[{name:"current",label:"Current password",type:"password",autoComplete:"current-password"},{name:"password",label:"New password",type:"password",autoComplete:"new-password",hint:"At least 12 characters."},{name:"confirm",label:"Repeat new password",type:"password",autoComplete:"new-password"}]),
 
