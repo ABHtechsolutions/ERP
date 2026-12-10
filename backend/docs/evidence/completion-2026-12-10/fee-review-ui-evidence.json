@@ -1,0 +1,18 @@
+{
+  "status": "PASS",
+  "invoice": "0410e216-e76d-4ca8-83f0-68e630a23d32",
+  "checks": [
+    {
+      "check": "Finance verifies only the synthetic pending transfer through normal UI",
+      "status": "PASS"
+    },
+    {
+      "check": "Student sees settled payment and downloads its protected PDF receipt",
+      "status": "PASS"
+    },
+    {
+      "check": "Verified payment state persists after reload",
+      "status": "PASS"
+    }
+  ]
+}

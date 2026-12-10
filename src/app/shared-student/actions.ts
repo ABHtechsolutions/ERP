@@ -206,3 +206,8 @@ export async function submitFacultyTemplate(id: string, form: FormData) {
   }
   await studentWrite("/faculty-templates/" + id, "PUT", { scores }, "feedback");
 }
+
+
+export async function setFeeEmailConsent(enabled: boolean) {
+  await studentWrite("/fee-email-consent", "PUT", { enabled }, "fees");
+}

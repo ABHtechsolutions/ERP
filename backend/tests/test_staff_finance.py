@@ -11,7 +11,7 @@ from scripts.seed_staff_demo import add_staff
 from scripts.seed_students import seed
 
 
-def test_invoice_concession_refund_and_shared_balance():
+def test_invoice_concession_refund_and_shared_balance(tmp_path):
     owner = create_engine(os.environ["PORTAL_TEST_OWNER_URL"])
     assert owner.url.database == "student_portal_test"
     password = secrets.token_urlsafe(24)
@@ -169,6 +169,36 @@ def test_invoice_concession_refund_and_shared_balance():
                                {"id":second["id"]})
             assert connection.scalar(text("SELECT portal.deliver_scheduled_fee_reminders()")) == 1
             assert connection.scalar(text("SELECT portal.deliver_scheduled_fee_reminders()")) == 0
+        from scripts.run_mentor_worker import demo_delivery, run_fee_email_reminders
+        email_policy = base + "/email-reminders"
+        consent_path = "/api/v1/me/fee-email-consent"
+        assert client.get(email_policy, headers=manager).json()["policy"] == {"enabled": False, "interval_days": 7}
+        assert client.put(email_policy, headers=clerk, json={"enabled": True, "interval_days": 7}).status_code == 403
+        assert client.put(email_policy, headers=manager, json={"enabled": True, "interval_days": 0}).status_code == 422
+        assert client.put(email_policy, headers=manager, json={"enabled": True, "interval_days": 7}).status_code == 204
+        assert client.get(email_policy, headers=foreign_manager).json()["policy"]["enabled"] is False
+        assert client.get(consent_path, headers=unrelated).json() == {"enabled": False}
+        outbox = demo_delivery(tmp_path / "fees", subject="Synthetic fee reminder")
+        assert run_fee_email_reminders(owner, outbox, synthetic=True) == 0
+        assert client.put(consent_path, headers=unrelated, json={"enabled": True}).status_code == 204
+
+        def failed_delivery(*args):
+            raise OSError("Synthetic failure")
+
+        assert run_fee_email_reminders(owner, failed_delivery, synthetic=True) == 0
+        [queued] = client.get(email_policy, headers=manager).json()["deliveries"]
+        assert queued["invoice_id"] == second["id"] and queued["attempts"] == 1 and queued["delivered_at"] is None
+        assert client.get(email_policy, headers=foreign_manager).json()["deliveries"] == []
+        with owner.begin() as connection:
+            connection.execute(text("UPDATE portal.fee_email_deliveries SET retry_at=now() WHERE id=:id"), {"id": queued["id"]})
+        assert client.put(consent_path, headers=unrelated, json={"enabled": False}).status_code == 204
+        assert run_fee_email_reminders(owner, outbox, synthetic=True) == 0
+        assert client.put(consent_path, headers=unrelated, json={"enabled": True}).status_code == 204
+        assert run_fee_email_reminders(owner, outbox, synthetic=True) == 1
+        assert run_fee_email_reminders(owner, outbox, synthetic=True) == 0
+        [delivered] = client.get(email_policy, headers=manager).json()["deliveries"]
+        assert delivered["attempts"] == 2 and delivered["delivered_at"]
+        assert len(list((tmp_path / "fees").glob("*.eml"))) == 1
         notices = client.get("/api/v1/me/notifications",headers=unrelated).raise_for_status().json()
         assert sum(n["kind"]=="fee_due" and n["record_id"]==second["id"] for n in notices) == 1
     with owner.connect() as connection:

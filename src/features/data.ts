@@ -28,8 +28,8 @@ export async function assignmentsWithState() {
 }
 
 /** Faculty and mentor, and the tail of the latest conversation with one of them. */
-export async function chatPreview() {
-  const [contacts, messages] = await Promise.all([load("contacts"), load("messages")]);
+export async function chatPreview(includeMessages = true) {
+  const [contacts, messages] = await Promise.all([load("contacts"), includeMessages ? load("messages") : Promise.resolve([])]);
   const people = sortBy(contacts.filter((c) => c.role !== "alumni"), (c) => (c.role === "mentor" ? "" : c.name));
   const mail = sortBy(messages.filter((m) => people.some((p) => p.id === m.contact_id)), (m) => time(m.sent_at));
   const talking = people.find((p) => p.id === mail.at(-1)?.contact_id);

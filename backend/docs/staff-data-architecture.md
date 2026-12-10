@@ -117,3 +117,7 @@ The dirty `integration/abh-erp-shared-backend` worktree was snapshotted privatel
 | 0087 | Existing legacy decision audit | Actor, record, outcome and timestamp coverage without publishing secrets or unapproved IP/device data |
 
 Import review must preserve the current bounded three-connection Supabase pool, hidden SQL parameters, local Staff UI flag, original UI adapters, session-expiry handling, and the unchanged password/MFA policy for the four tester accounts. The hosted test database currently remains on 0080 until the review and isolated tests pass. Live provider verification remains open per `production-dependencies.md`.
+
+### Student dashboard read batching
+
+Four-user browser acceptance exposed a 15-second read timeout during the original dashboard's many parallel calls. Add a read-only `/me/ui-bootstrap` projection which authenticates once and calls the existing tenant-scoped services in one transaction. The frontend primes only its request-local Reader cache; no global response cache, new records or changed permissions. Keep the three-connection Supabase pool, use fixed bounded timetable ranges, and verify another institution's bootstrap is disjoint. Avoid loading chat message histories when the home page only needs contacts.

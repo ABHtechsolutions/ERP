@@ -35,11 +35,11 @@ export function studentReader(token:string,p:Profile):Reader {
       case "assignments":case "submissions":case "grades":{
         const [assignments,courses]=await Promise.all([get("/me/assignments"),get("/me/courses")]);
         if(table==="assignments")return assignments.map(a=>{
-          const matching=courses.filter(c=>c.code===a.course_code);
+          const matching=courses.filter(c=>a.offering_id?c.id===a.offering_id:c.code===a.course_code);
           if(matching.length!==1)throw new Error("The assignment course could not be matched unambiguously.");
           return {...a,course_id:matching[0].id,max_marks:a.maximum_marks,allow_resubmit:a.can_submit,allow_late:a.can_submit,attachment_name:null,attachment_body:null,backend_can_submit:a.can_submit};
         });
-        if(table==="grades")return assignments.filter(a=>a.score!==null).map(a=>({id:a.id,...mine,assignment_id:a.id,marks:a.score,feedback:a.feedback??"",graded_at:null}));
+        if(table==="grades")return assignments.filter(a=>a.status==="Graded" && a.score!==null).map(a=>({id:a.id,...mine,assignment_id:a.id,marks:a.score,feedback:a.feedback??"",graded_at:null}));
         return assignments.filter(a=>a.submission).map(a=>({id:a.submission.receipt_id,...mine,assignment_id:a.id,version:a.submission.attempt_number,file_name:a.submission.filename,file_path:"",file_size:null,receipt_no:a.submission.receipt_id,submitted_at:a.submission.submitted_at,is_late:Date.parse(a.submission.submitted_at)>Date.parse(a.due_at)}));
       }
       case "fee_items":return (await get<RecordValue>("/me/fees")).invoices.map((i:RecordValue)=>({id:i.id,...mine,title:i.description,kind:"tuition",amount:(i.outstanding_paise>0?i.outstanding_paise:i.amount_paise)/100,due_date:i.due_on,status:i.outstanding_paise>0?"due":"paid",source_id:null}));
@@ -93,7 +93,11 @@ export function studentReader(token:string,p:Profile):Reader {
       default:throw new UnconnectedScreenError(table);
     }
   }
-  return {async list<K extends TableName>(table:K,where?:Partial<Row<K>>):Promise<Row<K>[]> {
+  return {async prefetchDashboard(){
+    const data=await studentRequest<Record<string,unknown>>(`/me/ui-bootstrap?anchor=${dayKey()}`,token,{signal:AbortSignal.timeout(45000)});
+    for(const [path,value] of Object.entries(data))fetched.set(path,Promise.resolve(value));
+    return data;
+  },async list<K extends TableName>(table:K,where?:Partial<Row<K>>):Promise<Row<K>[]> {
     const rows=await read(table);
     return rows.filter(row=>Object.entries(where??{}).every(([k,v])=>row[k]===v)) as Row<K>[];
   }};

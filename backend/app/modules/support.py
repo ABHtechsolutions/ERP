@@ -127,3 +127,9 @@ def apply_action(connection: Connection, ticket: UUID, body: TicketAction) -> di
                   "invalid": (422, "Enter a message")}
         raise HTTPException(*errors[outcome])
     return detail(connection, ticket)
+
+
+class CategoryRoute(BaseModel):
+    category: Literal["academic", "fees", "hostel", "technical", "certificate"]
+    responder: UUID
+    enabled: bool

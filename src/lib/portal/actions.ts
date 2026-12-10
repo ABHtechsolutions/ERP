@@ -18,6 +18,26 @@ export async function portalForm(key:string,values:Record<string,unknown>,form:F
     return id;
   };
   switch(key){
+    case "portalAssignment":{
+      const file=form.get("file");let attachment;
+      if(file instanceof File && file.size){
+        if(file.size>5*1024*1024 || !/\.(pdf|docx|zip)$/i.test(file.name))throw new UserError("Choose a PDF, DOCX or ZIP up to 5 MB.");
+        attachment={filename:file.name,data:Buffer.from(await file.arrayBuffer()).toString("base64")};
+      }
+      const draft=text("mode")==="draft";
+      const result=await portalJson<{receipt_id?:string}>(`/me/assignments/${encodeURIComponent(text("assignmentId"))}/${draft?"draft":"submission"}`,token,json(draft?"PUT":"POST",{comment:text("comment"),attachment}));
+      return {message:draft?"Draft saved. It has not been submitted.":`Submitted. Receipt ${result.receipt_id}.`};
+    }
+    case "portalFeeProof":{
+      const file=form.get("file");
+      if(!(file instanceof File)||!file.size||file.size>5*1024*1024||!file.name.toLowerCase().endsWith(".pdf"))throw new UserError("Choose a PDF up to 5 MB.");
+      const bytes=await file.arrayBuffer();
+      await portalJson(`/me/fees/invoices/${encodeURIComponent(text("invoiceId"))}/payments/${operation()}?method=bank_transfer`,token,{method:"PUT",headers:{"Content-Type":"application/pdf"},body:bytes});
+      return {message:"Transfer proof saved. Finance verification is pending; your balance has not changed."};
+    }
+    case "portalFeeConsent":
+      await portalJson("/me/fee-email-consent",token,json("PUT",{enabled:values.enabled===true}));
+      return {message:"Fee reminder preference saved."};
     case "portalTicketAction":
       await portalJson(`/me/support/${encodeURIComponent(text("ticketId"))}/actions`,token,json("POST",{id:operation(),action:text("action"),detail:text("detail")}));
       return {message:text("action")==="closed"?"Resolution confirmed. Ticket closed.":text("action")==="feedback"?"Support feedback saved.":"Reply sent."};

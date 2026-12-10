@@ -1,3 +1,5 @@
+import {dataMode} from "@/lib/data/mode";
+import {SharedAssignment} from "@/features/portal/assignment";
 import { Download } from "lucide-react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -13,6 +15,7 @@ const size = (bytes: number) => bytes == null ? "size not recorded" : (bytes < 1
 
 export default async function Assignment({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  if(dataMode()==="fastapi")return <SharedAssignment id={id}/>;
   const a = (await assignmentsWithState()).find((x) => x.id === id);
   if (!a) notFound();
   const block = "backend_can_submit" in a ? (a.backend_can_submit ? null : "Submissions are currently closed.") : submitBlock(a, a.submissions.length, Boolean(a.grade));

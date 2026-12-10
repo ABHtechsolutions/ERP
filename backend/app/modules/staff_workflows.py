@@ -40,7 +40,7 @@ class ApprovalRequest(BaseModel):
 
 class TargetedNotice(BaseModel):
     id: UUID
-    audience_code: Literal["program", "course", "mentees", "batch"]
+    audience_code: Literal["program", "course", "mentees", "batch", "department"]
     semester: Annotated[int, Field(strict=True, ge=1, le=32767)] | None = None
     scope_id: UUID | None = None
     subject: Title

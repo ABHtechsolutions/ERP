@@ -3,10 +3,11 @@
 import hmac
 import re
 import secrets
-from datetime import timedelta
+from datetime import UTC, timedelta
 from typing import Annotated, Literal
 from uuid import UUID
 
+from fastapi import HTTPException
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, field_validator, model_validator
 from sqlalchemy import Connection, text
 
@@ -201,6 +202,18 @@ def add_transfer(connection: Connection, admission: UUID, payment: UUID, data: b
 
 
 def enroll(connection: Connection, admission: UUID) -> TokenGrant:
+    readiness = connection.execute(text("SELECT * FROM portal.admission_readiness(:target)"),
+                                   {"target": admission}).mappings().one_or_none()
+    if readiness is None:
+        raise HTTPException(404, "Applicant unavailable")
+    if not readiness["can_enroll"]:
+        if readiness["claimed"]:
+            raise HTTPException(409, "The Student account is already activated")
+        if readiness["stage"] != "accepted":
+            raise HTTPException(409, "The applicant must accept the offer before enrollment")
+        if not readiness["payment_settled"]:
+            raise HTTPException(409, "Finance must settle the admission invoice before enrollment")
+        raise HTTPException(409, "Academic Coordination must link a published course to this program before enrollment")
     token = secrets.token_urlsafe(32)
     staff_workflows.require_ok(connection.scalar(text("""
         SELECT portal.complete_admission(:id,:digest)
@@ -219,3 +232,21 @@ def set_offering(connection: Connection, program: UUID, offering: UUID, enabled:
     staff_workflows.require_ok(connection.scalar(text("""
         SELECT portal.set_admission_offering(:program,:offering,:enabled)
     """), {"program": program, "offering": offering, "enabled": enabled}))
+
+
+def calendar_event(admission_id: UUID, event) -> str:
+    from app.modules.academic_records import calendar_text, fold_calendar_line
+
+    stamp = "%Y%m%dT%H%M%SZ"
+    cancelled = bool(event.get("cancelled", False))
+    lines = [
+        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//ABH//Admissions//EN", "BEGIN:VEVENT",
+        f"UID:{admission_id}@admissions.abh.local", "DTSTAMP:" + event["updated_at"].astimezone(UTC).strftime(stamp),
+        "DTSTART:" + event["starts_at"].astimezone(UTC).strftime(stamp),
+        "DTEND:" + event["ends_at"].astimezone(UTC).strftime(stamp),
+        f"SEQUENCE:{event['sequence'] + int(cancelled)}", "SUMMARY:Admissions interview",
+        "LOCATION:" + calendar_text(event["location"]),
+        "STATUS:" + ("CANCELLED" if cancelled else "CONFIRMED"),
+        "END:VEVENT", "END:VCALENDAR",
+    ]
+    return "\r\n".join(map(fold_calendar_line, lines)) + "\r\n"

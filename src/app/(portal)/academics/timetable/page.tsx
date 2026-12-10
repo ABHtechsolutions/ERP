@@ -1,3 +1,5 @@
+import {dataMode} from "@/lib/data/mode";
+import {SharedTimetable} from "@/features/portal/timetable";
 import type { Metadata } from "next";
 import { Empty, List, PageHeader, Row, Section, Status, Tabs, button } from "@/components/ui";
 import { currentCourses, load } from "@/features/data";
@@ -6,8 +8,10 @@ import { addDays, dayKey, fmtClock, fmtLongDate, weekdayOf } from "@/lib/domain/
 
 export const metadata: Metadata = { title: "Timetable" };
 
-export default async function Timetable({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
-  const view = (await searchParams).view === "week" ? "week" : "day";
+export default async function Timetable({ searchParams }: { searchParams: Promise<{ view?: string;month?:string }> }) {
+  const params=await searchParams,selected=params.view;
+  if(dataMode()==="fastapi")return <SharedTimetable view={selected} month={params.month}/>;
+  const view = selected === "week" ? "week" : "day";
   const [slots, changes, courses] = await Promise.all([load("class_slots"), load("class_changes"), currentCourses()]);
   const course = new Map(courses.map((c) => [c.id, c]));
   const today = dayKey();

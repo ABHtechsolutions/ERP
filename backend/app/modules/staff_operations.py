@@ -172,3 +172,15 @@ class CoordinatedClass(BaseModel):
 
 class MentorRiskPolicy(BaseModel):
     overdue_threshold: Annotated[int, Field(strict=True, ge=1, le=1000)] | None
+
+
+class ProgramDepartment(BaseModel):
+    department: UUID | None
+
+
+class AcademicSection(BaseModel):
+    id: UUID
+    program: UUID
+    term: Annotated[int, Field(strict=True, ge=1, le=32767)]
+    label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    enabled: bool = True

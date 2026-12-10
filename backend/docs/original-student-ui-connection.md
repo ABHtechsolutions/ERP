@@ -79,3 +79,11 @@ Unsupported screens show explicit capability messages. The complete portal must 
 - 23 additional browser checks passed: 18 connected original routes, authenticated transcript PDF download, refresh-token recovery, a Professor message saved through the Staff UI and displayed in the original Student UI, and a Student reply saved and displayed to the Professor. These checks ran in two phases.
 - Sanitized evidence is in [the evidence directory](evidence/original-ui-2026-12-10/). Credentials and transport headers are excluded.
 - New adapter/download files pass targeted lint. No actual private runtime or tester secrets were found in tracked or new repository files.
+
+## Additional original UI connections (2026-12-10)
+
+Assignment detail now uses existing UI components for comments, saved drafts, assignment-specific PDF/DOCX/ZIP policies, resubmission history and protected stored-file downloads. Published course offering IDs prevent ambiguous cross-term code matching. Grades are displayed only in the Graded state. Fee reminders have a Student opt-in/withdrawal control, separate from institution enablement. Timetables now expose dated institution-timezone day/week/calendar-month views, class details and protected ICS/CSV export; academic holidays remain a separate unimplemented requirement. No CSS or design system was replaced.
+
+A Staff UI cache bug was corrected with file-digest asset URLs. Staff saves and navigation cannot overlap and overwrite another panel; role scope is still independently enforced by the backend.
+
+Bank-transfer PDF proofs now go through the existing shared ledger with stable retry IDs. Finance verification remains required before changing balances; the original Student UI exposes the settled receipt and fee-structure PDF. See the completion evidence directory for the cross-portal browser and direct database checks.

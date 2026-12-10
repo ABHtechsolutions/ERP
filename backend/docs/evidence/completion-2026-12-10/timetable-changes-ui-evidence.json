@@ -1,0 +1,18 @@
+{
+  "status": "PASS",
+  "session": "680a2d69-7ca8-4c35-afd7-18d4851c9b29",
+  "checks": [
+    {
+      "check": "Coordinator reschedule appears with original start in Student class details",
+      "status": "PASS"
+    },
+    {
+      "check": "Cancellation survives reload and removes Student joining action",
+      "status": "PASS"
+    },
+    {
+      "check": "Student ICS export carries the persisted cancellation",
+      "status": "PASS"
+    }
+  ]
+}

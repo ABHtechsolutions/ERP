@@ -32,3 +32,18 @@ def test_staff_ui_can_be_served_without_enabling_demo_authentication():
         assert page.status_code == 200
         assert 'Staff workspace' in page.text
         assert client.get('/demo/assets/staff.js').status_code == 200
+        from hashlib import sha256
+        from pathlib import Path
+        source = Path(__file__).parents[1] / "app/demo/assets/staff.js"
+        assert "/demo/assets/staff.js?v=" + sha256(source.read_bytes()).hexdigest()[:16] in page.text
+        assert page.headers["cache-control"] == "no-store"
+
+
+def test_hosted_pool_stays_bounded_with_four_user_wait_budget():
+    engine = make_engine("postgresql+psycopg://portal_app.abcdefghijklmnopqrst:synthetic@aws-0-ap-northeast-1.pooler.supabase.com:5432/postgres?sslmode=require")
+    try:
+        assert engine.pool.size() == 3
+        assert engine.pool._max_overflow == 0
+        assert engine.pool.timeout() == 30
+    finally:
+        engine.dispose()

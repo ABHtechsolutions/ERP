@@ -74,7 +74,8 @@ function Bar({ percent, minimum, fill = "bg-chart", label }: { percent: number; 
 }
 
 export default async function Home({ searchParams }: { searchParams: Promise<{ week?: string; community?: string; sort?: string; show?: string }> }) {
-  const { student } = await requireStudent();
+  const { student, db } = await requireStudent();
+  const bootstrap=dataMode()==="fastapi"?await db.prefetchDashboard?.():undefined;
   const [slots, changes, attendance, notices, fees, results, loans, books, requests, assignments, courses, events, registrations, posts, materials, progress, units, quizzes, attempts, openings, applications, documents] = await Promise.all([
     load("class_slots"), load("class_changes"), load("attendance"), load("notices"), load("fee_items"),
     load("results"), load("loans"), load("books"), load("requests"), assignmentsWithState(), currentCourses(), load("events"), load("event_registrations"),
@@ -90,7 +91,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ w
 
   const pending = assignments.filter((a) => a.state === "pending");
   const first = pending[0];
-  const publishedAttendance=dataMode() === "fastapi" ? await studentApi<AttendanceReport>("/me/attendance") : null;
+  const publishedAttendance=dataMode() === "fastapi" ? bootstrap?bootstrap["/me/attendance"] as AttendanceReport:await studentApi<AttendanceReport>("/me/attendance") : null;
   const summaryFor=(id?:string)=>{
     const legacy=attendanceSummary(attendance.filter(a=>!id||a.course_id===id));
     if(!publishedAttendance)return legacy;
@@ -99,7 +100,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ w
   };
   const presence = sortBy(courses.map((c) => ({ course: c, ...summaryFor(c.id) })), (s) => (s.low ? -1000 : 0) + s.percent);
   const overall = summaryFor();
-  const published = dataMode() === "fastapi" ? await studentApi<PublishedResult[]>("/me/results") : null;
+  const published = dataMode() === "fastapi" ? bootstrap?bootstrap["/me/results"] as PublishedResult[]:await studentApi<PublishedResult[]>("/me/results") : null;
   const points = published ? (published[0]?.cgpa ?? null) : cgpa(results);
 
   const dueFees = sortBy(fees.filter((f) => f.status === "due"), (f) => f.due_date);
@@ -169,7 +170,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ w
   const drive = eligible[0];
   const request = sortBy(requests, (r) => -time(r.created_at))[0];
   const reupload = documents.find((d) => d.status === "rejected");
-  const { people } = await chatPreview();
+  const { people } = await chatPreview(false);
   const mentor = people.find((p) => p.role === "mentor") ?? people[0];
   const hallNotices = sortBy(notices, (n) => -time(n.published_at)).slice(0, 4);
   const next = nextClass(slots.filter((s) => course.has(s.course_id)), changes);

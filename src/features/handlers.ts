@@ -54,6 +54,9 @@ type Handler = (ctx: Ctx, data: Data, form: FormData) => Promise<Done>;
 type PublicForm = "login" | "forgot" | "reset" | "changePassword";
 
 export const formHandlers: Record<Exclude<FormKey, PublicForm>, Handler> = {
+  async portalAssignment(){throw new UserError("Use the shared backend for this action.");},
+  async portalFeeProof(){throw new UserError("Use the shared backend for this action.");},
+  async portalFeeConsent(){throw new UserError("Use the shared backend for this action.");},
   async portalTicketAction(){throw new UserError("Use the shared backend for this action.");},
   async portalSurvey(){throw new UserError("Use the shared backend for this action.");},
   async portalPreferences(){throw new UserError("Use the shared backend for this action.");},

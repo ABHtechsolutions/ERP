@@ -64,6 +64,29 @@ def run_applicant_updates(engine: Engine, deliver, *, synthetic: bool) -> int:
     return sent
 
 
+def run_fee_email_reminders(engine: Engine, deliver, *, synthetic: bool) -> int:
+    with engine.begin() as connection:
+        connection.execute(text("SELECT portal.queue_external_fee_reminders()"))
+    sent = 0
+    for _ in range(100):
+        with engine.begin() as connection:
+            row = connection.execute(text("SELECT * FROM portal.next_external_fee_reminder(:synthetic)"),
+                                     {"synthetic": synthetic}).mappings().one_or_none()
+            if row is None:
+                break
+            try:
+                deliver(row["campus"], row["event_id"], row["destination"])
+            except (OSError, ValueError):
+                LOGGER.warning("Fee reminder delivery failed and will be retried")
+                delivered = False
+            else:
+                delivered = True
+                sent += 1
+            connection.execute(text("SELECT portal.finish_external_fee_reminder(:campus,:event_id,:success)"),
+                               {"campus": row["campus"], "event_id": row["event_id"], "success": delivered})
+    return sent
+
+
 def demo_delivery(directory: Path, *, subject="College follow-up", body="Please contact the college office."):
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
 
@@ -105,6 +128,7 @@ def main():
     mode.add_argument("--smtp", action="store_true")
     mode.add_argument("--risk-only", action="store_true")
     parser.add_argument("--applicant-updates", action="store_true")
+    parser.add_argument("--fee-reminder-email", action="store_true")
     parser.add_argument("--monthly-logistics", action="store_true")
     parser.add_argument("--fee-reminders", action="store_true", help="Deliver enabled institutions’ overdue portal reminders.")
     parser.add_argument("--interval-seconds", type=int, help="Repeat at this interval instead of running once.")
@@ -125,11 +149,24 @@ def main():
                                                subject=APPLICANT_SUBJECT, body=APPLICANT_BODY)
         else:
             applicant_delivery = smtp_delivery(prefix="ADMISSIONS", subject=APPLICANT_SUBJECT, body=APPLICANT_BODY)
+    fee_delivery = None
+    if args.fee_reminder_email:
+        if args.risk_only:
+            parser.error("--fee-reminder-email requires an email delivery mode")
+        reminder_body = "Please check your college portal for an overdue fee update or contact Finance."
+        if args.synthetic_outbox is not None:
+            fee_delivery = demo_delivery(args.synthetic_outbox / "fee-reminders",
+                                        subject="College fee reminder", body=reminder_body)
+        else:
+            fee_delivery = smtp_delivery(prefix="FEE_REMINDER", subject="College fee reminder", body=reminder_body)
     engine = create_engine(os.environ["PORTAL_MENTOR_WORKER_DATABASE_URL"])
     try:
         while True:
             try:
                 delivered = run(engine, delivery)
+                if fee_delivery is not None:
+                    fee_sent = run_fee_email_reminders(engine, fee_delivery, synthetic=args.synthetic_outbox is not None)
+                    print(f"Fee reminder emails delivered: {fee_sent}", flush=True)
                 if applicant_delivery:
                     applicant_sent = run_applicant_updates(engine, applicant_delivery,
                                                            synthetic=args.synthetic_outbox is not None)

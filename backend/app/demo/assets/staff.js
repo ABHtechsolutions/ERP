@@ -152,12 +152,14 @@ function render(data) {
     }
     if (role === "management") {
       addTool("Management analytics", "Campus metrics, breakdowns, and CSV reports", managementAnalyticsPanel);
+      addTool("Academic structure", "Assign programs to departments", () => academicStructurePanel(role));
       addTool("Student batches", "Open program and semester rosters and student course history", () => staffReport("student-batches"));
       addTool("Faculty allocations", "Review teaching assignments by offering", () => staffReport("faculty-allocations"));
       addTool("Teaching feedback", "Review aggregate course ratings", teachingFeedbackPanel);
       addTool("HOD leave delegation", "Choose departments authorized to review leave", hodLeaveDelegationPanel);
       addTool("Grading bands", "Set the grading scale for new marks decisions", gradingBandsPanel);
       addTool("Staff action permissions", "Request or review institution restrictions", staffActionPolicyPanel);
+      addTool("Support routing", "Assign ticket categories to active Support staff", supportRoutingPanel);
       addTool("Operations queues", "See open work across campus teams", managementWork);
       addTool("Guardian authorizations", "Register or revoke approved contact", guardianAuthorizations);
       addTool("Mentor risk policy", "Set overdue work, quiz, and marks thresholds", mentorRiskPolicy);
@@ -166,7 +168,11 @@ function render(data) {
     if (["management", "professor", "assistant_professor", "hod", "academic_coordinator"].includes(role)) {
       addTool("Course performance", "Published attendance, assignment submissions, and quiz scores", () => staffReport("course-performance"));
     }
-    if (role === "academic_coordinator") addTool("Timetable and faculty", "Allocate faculty and schedule classes", coordinatorPanel);
+    if (role === "academic_coordinator") {
+      addTool("Timetable and faculty", "Allocate faculty and schedule classes", coordinatorPanel);
+      addTool("Batch sections", "Manage program and semester sections", () => academicStructurePanel(role));
+      addTool("Admission course plans", "Choose courses for new Student enrollment", admissionCoursePlans);
+    }
     if (["admissions", "management", "finance"].includes(role)) {
       addTool("Admissions", "Applications, offers, and enrollment", () => admissionsPanel(role));
     }
@@ -206,6 +212,7 @@ function render(data) {
     }
     if (["finance", "management"].includes(role)) {
       addTool("Finance", "Invoices, adjustments, and reconciliation", () => financeLedgerPanel(role));
+      addTool("Fee reminder emails", "Configure consent-based reminders and review delivery", () => feeEmailPanel(role));
     }
     if (role === "finance") addTool("Payment review", "Verify submitted transfer proofs", financePanel);
     if (role === "support") addTool("Support", "Work on assigned tickets", supportPanel);
@@ -368,13 +375,30 @@ function element(tag, value) {
   return node;
 }
 
+let workspaceBusy = false;
+async function runWorkspaceAction(action) {
+  if (workspaceBusy) return;
+  workspaceBusy = true;
+  // Keep slow saves and tool navigation from replacing each other's panels.
+  const controls = [...workspace.querySelectorAll("button:not(#logout), #roles")];
+  const states = controls.map(control => control.disabled);
+  controls.forEach(control => { control.disabled = true; });
+  workspace.setAttribute("aria-busy", "true");
+  try { return await action(); }
+  finally {
+    controls.forEach((control, index) => { if (control.isConnected) control.disabled = states[index]; });
+    workspace.removeAttribute("aria-busy");
+    workspaceBusy = false;
+  }
+}
+
 function button(label, callback) {
   const control = element("button", label);
   control.type = "button";
   control.addEventListener("click", async () => {
     control.disabled = true;
     message.textContent = "";
-    try { await callback(); }
+    try { await runWorkspaceAction(callback); }
     catch (error) { message.textContent = error.message; }
     finally { control.disabled = false; }
   });
@@ -398,8 +422,9 @@ function form(label, fields, submit) {
   box.append(...fields, save);
   box.addEventListener("submit", async (event) => {
     event.preventDefault();
+    const values = Object.fromEntries(new FormData(box));
     save.disabled = true;
-    try { await submit(Object.fromEntries(new FormData(box))); }
+    try { await runWorkspaceAction(() => submit(values)); }
     catch (error) { message.textContent = error.message; }
     finally { save.disabled = false; }
   });
@@ -473,6 +498,16 @@ async function inboxPanel() {
   }
 }
 
+async function legacyDecisionPanel(offset = 0) {
+  const entries = await api("/audit/legacy-decisions?offset=" + offset);
+  panel.replaceChildren(element("h3", "Legacy service decisions"), button("Back to audit log", auditPanel));
+  if (!entries.length) panel.append(element("p", "No decisions recorded on this page."));
+  for (const entry of entries) panel.append(element("p", [new Date(entry.occurred_at).toLocaleString(),
+    labelFor(entry.service), entry.actor_id, entry.before_status + " → " + entry.after_status, entry.record_id].join(" · ")));
+  if (offset) panel.append(button("Previous page", () => legacyDecisionPanel(Math.max(0, offset - 100))));
+  if (entries.length === 100) panel.append(button("Next page", () => legacyDecisionPanel(offset + 100)));
+}
+
 async function auditPanel(query = "", offset = 0) {
   const params = new URLSearchParams({offset});
   if (query) params.set("q", query);
@@ -501,6 +536,7 @@ async function auditPanel(query = "", offset = 0) {
     if (!days.length) panel.append(element("p", "No failed Staff sign-ins recorded in the past 30 days."));
     for (const day of days) panel.append(element("p", day.failure_day + " UTC · " + day.attempts));
   }));
+  panel.append(button("Legacy service decisions", () => legacyDecisionPanel(0)));
   panel.append(button("Legacy proof downloads", async () => {
     const downloads = await api("/audit/legacy-downloads");
     panel.replaceChildren(element("h3", "Legacy proof downloads"), button("Back to audit log", auditPanel));
@@ -707,11 +743,11 @@ async function admissionsPanel(role) {
   const items = await api("/admissions");
   panel.replaceChildren(element("h3", "Admissions"));
   if (role === "management") {
-    const programs = await api("/admissions/programs");
+    const [programs, counselors] = await Promise.all([api("/admissions/programs"), api("/admissions/counselors")]);
     if (programs.length) panel.append(form("Save public inquiry routing", [
       choices("Program", "program", programs.map(program => [program.id, program.name])),
       choices("Public intake", "action", [["enable", "Enable"], ["disable", "Disable"]]),
-      fillField("Counselor account ID (required to enable)", "counselor", "", "text", false),
+      choices("Counselor", "counselor", [["", "Select counselor"], ...counselors.map(row => [row.id, row.name])]),
     ], async ({program, action, counselor}) => {
       await api("/admissions/public-routes/" + program, "PUT", {
         enabled: action === "enable", counselor_id: counselor || null,
@@ -784,6 +820,12 @@ async function admissionDetails(role, id) {
     if (interview) panel.append(element("p", "Interview " + new Date(interview.starts_at).toLocaleString() +
       " – " + new Date(interview.ends_at).toLocaleString() + " · " + interview.location),
       button("Download calendar event", () => downloadStaffFile(path + "/interview.ics", "admissions-interview.ics")));
+    if (interview) {
+      const sync = await api(path + "/calendar-status");
+      panel.append(element("p", sync.synced_sequence === sync.sequence
+        ? "Calendar provider synchronized" : sync.attempts >= 5 ? "Calendar sync needs operator review"
+          : sync.synced_sequence === null ? "Calendar provider sync has not run" : "Calendar sync pending"));
+    }
     if (role === "admissions" && entry.stage === "documents_verified") {
       panel.append(form(interview ? "Reschedule interview" : "Schedule interview", [
         field("Start", "starts_at", "datetime-local"), field("End", "ends_at", "datetime-local"),
@@ -826,7 +868,10 @@ async function admissionDetails(role, id) {
     }));
   }
   if (role === "management" && !["enrolled", "rejected"].includes(entry.stage)) {
-    panel.append(form("Reassign counselor", [field("Counselor account ID", "counselor_id")], async (data) => {
+    const counselors = await api("/admissions/counselors");
+    panel.append(form("Reassign counselor", [
+      choices("Counselor", "counselor_id", counselors.map(row => [row.id, row.name]), entry.counselor_id),
+    ], async (data) => {
       await api(path + "/counselor", "PUT", data);
       await admissionDetails(role, id);
     }));
@@ -874,7 +919,12 @@ async function admissionDetails(role, id) {
     }));
   }
   if (role === "admissions" && ["accepted", "enrolled"].includes(entry.stage) && !entry.claimed) {
-    panel.append(button("Generate Student activation code", async () => {
+    const readiness = await api(path + "/readiness");
+    if (!readiness.can_enroll) {
+      panel.append(element("p", !readiness.payment_settled
+        ? "Finance must settle the admission invoice before enrollment."
+        : "Academic Coordination must link a published course to this program before enrollment."));
+    } else panel.append(button("Generate Student activation code", async () => {
       const grant = await api(path + "/enrollment", "PUT");
       await admissionDetails(role, id);
       showApplicantCode(panel, "Student activation", grant);
@@ -2447,10 +2497,13 @@ async function targetedNoticePanel(role) {
   const audience = role === "management" ? "program" : role === "mentor" ? "mentees" : "course";
   let options;
   if (role === "management") {
-    const [programs, batches] = await Promise.all([api("/admissions/programs"), api(path + "/batches")]);
+    const [programs, batches, structure] = await Promise.all([
+      api("/admissions/programs"), api(path + "/batches"), api("/academic/structure"),
+    ]);
     options = [
       ...programs.map(row => [row.id, row.name + " · All semesters"]),
       ...batches.map(row => [row.program_id + ":" + row.semester, row.program + " · Semester " + row.semester]),
+      ...structure.departments.map(row => ["department:" + row.id, row.name + " · Department"]),
     ];
   } else if (audience === "course") {
     options = (await api("/faculty-dashboard")).map(row => [row.offering_id, row.title]);
@@ -2469,8 +2522,9 @@ async function targetedNoticePanel(role) {
       const selected = Array.from(select.selectedOptions, option => option.value);
       const batch = selected.map(scope => {
         const [id, semester] = scope.split(":");
-        return {id: crypto.randomUUID(), audience_code: semester ? "batch" : audience,
-          scope_id: id || null, semester: semester ? Number(semester) : null, subject: data.subject,
+        const department = id === "department";
+        return {id: crypto.randomUUID(), audience_code: department ? "department" : semester ? "batch" : audience,
+          scope_id: department ? semester : id || null, semester: !department && semester ? Number(semester) : null, subject: data.subject,
           message: data.message, schedule: data.schedule ? new Date(data.schedule).toISOString() : null};
       });
       const attachment = data.pdf?.size ? (await pdfBody(data.pdf)).attachment : null;
@@ -2736,4 +2790,128 @@ async function hodLeaveDelegationPanel() {
     }));
     panel.append(card);
   }
+}
+
+async function admissionCoursePlans(program = null) {
+  const programs = await api("/admissions/programs");
+  panel.replaceChildren(element("h3", "Admission course plans"));
+  if (!programs.length) {
+    panel.append(element("p", "No admission programs."));
+    return;
+  }
+  const selected = program || programs[0].id;
+  const selector = choices("Program", "program", programs.map(row => [row.id, row.name]), selected);
+  panel.append(form("Open program", [selector], data => admissionCoursePlans(data.program)));
+  const path = "/admission-programs/" + selected + "/offerings";
+  const courses = await api(path);
+  if (!courses.length) panel.append(element("p", "No offerings in your department scope."));
+  for (const course of courses) {
+    const card = element("article");
+    card.append(element("h4", course.code + " · " + course.title),
+      element("p", course.published ? "Published" : "Draft"),
+      element("p", course.enabled ? "Included in new Student enrollment" : "Excluded from new Student enrollment"));
+    if (course.published || course.enabled) card.append(button(course.enabled ? "Remove from plan" : "Add to plan", async () => {
+      await api(path + "/" + course.offering_id, "PUT", {enabled: !course.enabled});
+      await admissionCoursePlans(selected);
+    }));
+    panel.append(card);
+  }
+}
+
+async function supportRoutingPanel() {
+  const path = "/management/support-routes";
+  const {responders, routes} = await api(path);
+  panel.replaceChildren(element("h3", "Support routing"));
+  if (responders.length) panel.append(form("Add category responder", [
+    choices("Category", "category", ["academic", "fees", "hostel", "technical", "certificate"].map(kind => [kind, labelFor(kind)])),
+    choices("Responder", "responder", responders.map(row => [row.id, row.name])),
+  ], async values => {
+    await api(path, "PUT", {...values, enabled: true});
+    await supportRoutingPanel();
+  }));
+  else panel.append(element("p", "Activate a Staff Support role before adding a responder."));
+  for (const route of routes) {
+    const row = element("article");
+    row.append(element("h4", labelFor(route.category)), element("p", route.name),
+      button("Remove routing", async () => {
+        await api(path, "PUT", {category: route.category, responder: route.assignee_id, enabled: false});
+        await supportRoutingPanel();
+      }));
+    panel.append(row);
+  }
+}
+
+async function academicStructurePanel(role) {
+  const path = "/academic";
+  const [{programs, departments}, sections] = await Promise.all([api(path + "/structure"), api(path + "/sections")]);
+  panel.replaceChildren(element("h3", role === "management" ? "Academic structure" : "Batch sections"));
+  if (!programs.length) panel.append(element("p", role === "management"
+    ? "No programs." : "Management must map programs to your assigned departments before creating sections."));
+  if (role === "management") {
+    for (const program of programs) panel.append(form("Save department", [
+      element("h4", program.program),
+      choices("Department", "department", [["", "Unassigned"], ...departments.map(row => [row.id, row.name])], program.department_id || ""),
+    ], async data => {
+      await api(path + "/programs/" + program.program_id + "/department", "PUT", {department: data.department || null});
+      await academicStructurePanel(role);
+    }));
+  } else if (programs.length) {
+    const id = crypto.randomUUID();
+    panel.append(form("Create section", [
+      choices("Program", "program", programs.map(row => [row.program_id, row.program])),
+      field("Semester", "term", "number"), field("Section name", "label"),
+    ], async data => {
+      await api(path + "/sections", "PUT", {...data, id, term: Number(data.term), enabled: true});
+      await academicStructurePanel(role);
+    }));
+  }
+  for (const section of sections) {
+    const card = element("article");
+    card.append(element("h4", section.program + " · Semester " + section.semester + " · " + section.name),
+      element("p", section.students + " assigned students · " + (section.active ? "Active" : "Inactive")));
+    if (role === "academic_coordinator") card.append(
+      button("Manage students", () => academicSectionStudents(section)),
+      button(section.active ? "Deactivate section" : "Activate section", async () => {
+        await api(path + "/sections", "PUT", {id: section.id, program: section.program_id,
+          term: section.semester, label: section.name, enabled: !section.active});
+        await academicStructurePanel(role);
+      }));
+    panel.append(card);
+  }
+}
+
+async function academicSectionStudents(section) {
+  const path = "/academic/sections/" + section.id + "/students";
+  const students = await api(path);
+  panel.replaceChildren(element("h3", section.name), button("Back to sections", () => academicStructurePanel("academic_coordinator")));
+  if (!students.length) panel.append(element("p", "No students in this program and semester."));
+  for (const student of students) {
+    const card = element("article");
+    card.append(element("h4", student.roll_number + " · " + student.name),
+      element("p", student.current_section || "No section"));
+    if (section.active || student.assigned) card.append(button(student.assigned ? "Remove from section" : "Assign to this section", async () => {
+      await api(path + "/" + student.student_id, "PUT", {enabled: !student.assigned});
+      await academicSectionStudents(section);
+    }));
+    panel.append(card);
+  }
+}
+
+async function feeEmailPanel(role) {
+  const path = "/finance/email-reminders";
+  const {policy, deliveries} = await api(path);
+  panel.replaceChildren(element("h3", "Fee reminder emails"),
+    element("p", "Emails require Student consent and a scheduled delivery worker."));
+  if (role === "management") panel.append(form("Save email reminder policy", [
+    choices("Policy", "enabled", [["true", "Enable"], ["false", "Disable"]], String(policy.enabled)),
+    fillField("Minimum days between invoice reminders", "interval_days", policy.interval_days, "number"),
+  ], async data => {
+    await api(path, "PUT", {enabled: data.enabled === "true", interval_days: Number(data.interval_days)});
+    await feeEmailPanel(role);
+  }));
+  if (!deliveries.length) panel.append(element("p", "No fee reminder emails queued."));
+  for (const delivery of deliveries) panel.append(element("p",
+    delivery.reference + " · " + delivery.queued_on + " · " +
+    (delivery.delivered_at ? "Sent" : delivery.attempts >= 5 ? "Delivery attempts exhausted" : "Queued") +
+    " · " + delivery.attempts + " attempts"));
 }

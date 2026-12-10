@@ -3,7 +3,7 @@ import { z } from "zod";
 
 export type Option = { value: string; label: string };
 export type Field = {
-  name: string; label: string; hint?: string; options?: Option[]; accept?: string; autoComplete?: string;
+  name: string; label: string; hint?: string; optional?: boolean; options?: Option[]; accept?: string; autoComplete?: string;
   type?: "text" | "password" | "tel" | "textarea" | "select" | "date" | "datetime-local" | "checkbox" | "file" | "rating";
 };
 type Definition = { schema: z.ZodType; fields: Field[]; submit: string };
@@ -29,6 +29,9 @@ export const REQUEST_KINDS = ["Bonafide certificate", "Transfer certificate", "C
 export const DOCUMENT_KINDS = ["Marksheet", "Income certificate", "Identity proof", "Résumé", "Medical certificate", "Other"];
 
 export const forms = {
+  portalAssignment: define("Submit assignment",z.object({assignmentId:z.uuid(),mode:z.enum(["draft","submit"]),comment:z.string().trim().max(2000)}),[{name:"comment",label:"Comment",type:"textarea"},{name:"file",label:"Your work",type:"file",accept:".pdf,.docx,.zip",optional:true,hint:"Up to 5 MB. Leave empty to reuse your saved draft file."}]),
+  portalFeeProof: define("Submit transfer proof",z.object({invoiceId:z.uuid()}),[{name:"file",label:"Bank transfer proof",type:"file",accept:".pdf",hint:"One PDF, up to 5 MB. Finance must verify it before the balance changes."}]),
+  portalFeeConsent: define("Save fee reminder preference",z.object({enabled:checkbox}),[{name:"enabled",label:"Allow fee reminder emails",type:"checkbox"}]),
   portalTicketAction: define("Send",z.object({ticketId:z.uuid(),action:z.enum(["reply","closed","feedback"]),detail:z.string().trim().min(1,"Enter a message.").max(1000)}),[{name:"detail",label:"Message",type:"textarea"}]),
   portalSurvey: define("Submit feedback",z.object({kind:z.enum(["course","faculty","template"]),target:z.uuid(),faculty:z.uuid().optional()}),[]),
   portalPreferences: define("Save settings",z.object({email_notifications:checkbox,sms_notifications:checkbox}),[{name:"email_notifications",label:"Email notifications",type:"checkbox"},{name:"sms_notifications",label:"SMS notifications",type:"checkbox"}]),

@@ -2,7 +2,7 @@ import csv
 import json
 import os
 from contextlib import asynccontextmanager
-from datetime import UTC, date
+from datetime import UTC, date, timedelta
 from hashlib import sha256
 from io import StringIO
 from pathlib import Path
@@ -109,6 +109,9 @@ def create_app(
         @app.get("/demo/staff", include_in_schema=False)
         def staff_demo():
             page = (demo_root / "staff.html").read_text(encoding="utf-8")
+            for asset, current_url in (("staff.css", "/demo/assets/staff.css"), ("staff.js", "/demo/assets/staff.js?v=4")):
+                digest = sha256((demo_root / "assets" / asset).read_bytes()).hexdigest()[:16]
+                page = page.replace(f'"{current_url}"', f'"/demo/assets/{asset}?v={digest}"')
             if limited_launch or staff_ui_enabled:
                 page = page.replace("Local demo · Fictional data", "Staff workspace")
             if walkthrough:
@@ -476,6 +479,15 @@ def create_app(
             active_staff(connection, credentials, ("management",))
             return staff_operations.rows(connection, "SELECT * FROM portal.legacy_download_report()")
 
+    @app.get("/api/v1/staff/audit/legacy-decisions")
+    def legacy_decision_audit(credentials: Bearer, response: Response,
+                              offset: Annotated[int, Query(ge=0, le=100000)] = 0):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.legacy_decision_report(:offset)",
+                                         {"offset":offset})
+
     @app.get("/api/v1/staff/audit-summary.csv")
     def export_staff_audit_summary(credentials: Bearer,
                                    q: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
@@ -587,6 +599,22 @@ def create_app(
             active_staff(connection, credentials, ("mentor",), capability="mentoring")
             staff_workflows.resolve_case(connection, case_id)
 
+    @app.get("/api/v1/staff/management/support-routes")
+    def support_route_settings(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return {
+                "responders": staff_operations.rows(connection, "SELECT * FROM portal.support_route_responders()"),
+                "routes": staff_operations.rows(connection, "SELECT * FROM portal.support_route_settings()"),
+            }
+
+    @app.put("/api/v1/staff/management/support-routes", status_code=204)
+    def configure_support_route(body: support.CategoryRoute, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",), capability="approval_decisions")
+            staff_operations.run(connection, "SELECT portal.set_support_route(:category,:responder,:enabled)", body.model_dump())
+
     @app.get("/api/v1/staff/support")
     def staff_ticket_queue(credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"
@@ -676,18 +704,20 @@ def create_app(
                 raise HTTPException(404, "Interview unavailable")
             connection.execute(text("SELECT portal.audit_admissions_download(:id,NULL,'interview_calendar')"),
                                {"id": admission_id})
-        stamp = "%Y%m%dT%H%M%SZ"
-        lines = [
-            "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//ABH//Admissions//EN", "BEGIN:VEVENT",
-            f"UID:{admission_id}@admissions.abh.local", "DTSTAMP:" + event["updated_at"].astimezone(UTC).strftime(stamp),
-            "DTSTART:" + event["starts_at"].astimezone(UTC).strftime(stamp),
-            "DTEND:" + event["ends_at"].astimezone(UTC).strftime(stamp),
-            f"SEQUENCE:{event['sequence']}", "SUMMARY:Admissions interview", "LOCATION:" + academic_records.calendar_text(event["location"]),
-            "END:VEVENT", "END:VCALENDAR",
-        ]
-        return Response("\r\n".join(map(academic_records.fold_calendar_line, lines)) + "\r\n",
+        return Response(admissions.calendar_event(admission_id, event),
                         media_type="text/calendar", headers={"Cache-Control": "no-store",
                         "Content-Disposition": 'attachment; filename="admissions-interview.ics"'})
+
+    @app.get("/api/v1/staff/admissions/{admission_id}/calendar-status")
+    def admission_calendar_status(admission_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("admissions", "management"))
+            rows = staff_operations.rows(connection, "SELECT * FROM portal.admission_calendar_status(:target)",
+                                         {"target": admission_id})
+            if not rows:
+                raise HTTPException(404, "Interview unavailable")
+            return rows[0]
 
     @app.put("/api/v1/staff/admissions/{admission_id}/interview", status_code=204)
     def schedule_admission_interview(admission_id: UUID, body: admissions.Interview, credentials: Bearer):
@@ -729,6 +759,32 @@ def create_app(
         with engine.begin() as connection:
             active_staff(connection, credentials, ("admissions", "management", "academic_coordinator"))
             return admissions.programs(connection)
+
+    @app.get("/api/v1/staff/admissions/counselors")
+    def admission_counselors(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.admission_counselors()")
+
+    @app.get("/api/v1/staff/admission-programs/{program_id}/offerings")
+    def admission_course_plan(program_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("academic_coordinator",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.admission_course_plan(:program)",
+                                         {"program": program_id})
+
+    @app.get("/api/v1/staff/admissions/{admission_id}/readiness")
+    def admission_readiness(admission_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("admissions", "management"))
+            readiness = connection.execute(text("SELECT * FROM portal.admission_readiness(:target)"),
+                                           {"target": admission_id}).mappings().one_or_none()
+            if readiness is None:
+                raise HTTPException(404, "Applicant unavailable")
+            return readiness
 
     @app.post("/api/v1/staff/admissions", status_code=204)
     def create_admission(body: admissions.Lead, credentials: Bearer):
@@ -1264,6 +1320,51 @@ def create_app(
             authenticated(connection, credentials)
             return staff_operations.rows(connection, "SELECT * FROM portal.student_logistics()")
 
+    @app.get("/api/v1/staff/academic/structure")
+    def academic_structure(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            role = active_staff(connection, credentials, ("management", "academic_coordinator"))
+            programs = staff_operations.rows(connection, "SELECT * FROM portal.academic_program_structure()")
+            departments = staff_operations.rows(connection, "SELECT * FROM portal.academic_departments()")
+            return {"programs": programs, "departments": departments}
+
+    @app.put("/api/v1/staff/academic/programs/{program}/department", status_code=204)
+    def set_program_department(program: UUID, body: staff_operations.ProgramDepartment, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",), capability="approval_decisions")
+            staff_operations.run(connection, "SELECT portal.set_program_department(:program,:department)",
+                                 {"program": program, "department": body.department})
+
+    @app.get("/api/v1/staff/academic/sections")
+    def academic_sections(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management", "academic_coordinator"))
+            return staff_operations.rows(connection, "SELECT * FROM portal.academic_sections()")
+
+    @app.put("/api/v1/staff/academic/sections", status_code=204)
+    def save_academic_section(body: staff_operations.AcademicSection, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("academic_coordinator",), capability="academic_coordination")
+            staff_operations.run(connection, "SELECT portal.save_academic_section(:id,:program,:term,:label,:enabled)",
+                                 body.model_dump())
+
+    @app.get("/api/v1/staff/academic/sections/{section}/students")
+    def academic_section_students(section: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("academic_coordinator",))
+            return staff_operations.rows(connection, "SELECT * FROM portal.academic_section_students(:section)",
+                                         {"section": section})
+
+    @app.put("/api/v1/staff/academic/sections/{section}/students/{student}", status_code=204)
+    def assign_academic_section(section: UUID, student: UUID, body: staff_accounts.AccountStatus, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("academic_coordinator",), capability="academic_coordination")
+            staff_operations.run(connection, "SELECT portal.assign_academic_section(:section,:student,:enabled)",
+                                 {"section": section, "student": student, "enabled": body.enabled})
+
     @app.get("/api/v1/staff/academic/offerings")
     def coordinator_offerings(credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"
@@ -1378,6 +1479,36 @@ def create_app(
                 fees_due_paise=fees.summary(connection)["outstanding_paise"],
             )
 
+    @app.get("/api/v1/me/ui-bootstrap")
+    def student_ui_bootstrap(anchor: date, credentials: Bearer, response: Response):
+        if not 1901 <= anchor.year <= 9997:
+            raise HTTPException(422, "Choose a supported dashboard date")
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            courses = learning.courses(connection)
+            data = {
+                "/me/courses": courses,
+                "/me/assignments": assignments.list_assignments(connection),
+                "/me/attendance/history": academic_records.attendance_history(connection, 50, 0),
+                "/me/attendance": academic_records.attendance(connection),
+                "/me/announcements": student_services.announcements(connection),
+                "/me/fees": {**fees.overview(connection), "sandbox_available": demo_enabled},
+                "/me/library": student_campus.library(connection, ""),
+                "/me/leave-requests": leave_requests.list_requests(connection, 25, 0),
+                "/me/career": student_campus.career(connection),
+                "/me/results": exams_results.results(connection, 25, 0),
+                "/me/chat": student_campus.chat(connection),
+                "/me/alumni": student_campus.alumni(connection),
+            }
+            for offset in (0, 31, 62, 93):
+                start = anchor + timedelta(days=-56+offset)
+                end = anchor + timedelta(days=min(56,-56+offset+30))
+                data[f"/me/timetable?start={start}&end={end}"] = academic_records.timetable(connection, start, end)
+            for course in courses:
+                data[f"/me/courses/{course.id}"] = learning.course(connection, course.id)
+            return data
+
     @app.get("/api/v1/me/courses", response_model=list[learning.CourseSummary])
     def courses(credentials: Bearer, response: Response):
         response.headers["Cache-Control"] = "no-store"
@@ -1474,6 +1605,17 @@ def create_app(
 
         response.headers["Cache-Control"] = "no-store"
         return await run_in_threadpool(save)
+
+    @app.get(assignment_path + "/{assignment_id}/receipts/{receipt_id}/file")
+    def student_submission_download(assignment_id: UUID, receipt_id: UUID, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            entry = assignments.student_file(connection, assignment_id, receipt_id)
+        extension = entry["filename"].rpartition(".")[2].lower()
+        return Response(entry["file_data"], media_type="application/octet-stream", headers={
+            "Content-Disposition": f'attachment; filename="submission-{receipt_id}.{extension}"',
+            "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+        })
 
     @app.put(assignment_path + "/{assignment_id}/draft", response_model=assignments.Draft)
     async def save_assignment_draft(assignment_id: UUID, request: Request, response: Response, credentials: Bearer):
@@ -1989,6 +2131,35 @@ def create_app(
             active_staff(connection, credentials, ("finance", "management"))
             return staff_operations.rows(connection, "SELECT * FROM portal.finance_invoice_payments(:invoice)",
                                          {"invoice": invoice_id})
+
+    @app.get("/api/v1/me/fee-email-consent")
+    def student_fee_email_consent(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return {"enabled": bool(connection.scalar(text("SELECT portal.student_fee_email_consent()")))}
+
+    @app.put("/api/v1/me/fee-email-consent", status_code=204)
+    def set_fee_email_consent(body: staff_accounts.AccountStatus, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            staff_operations.run(connection, "SELECT portal.set_student_fee_email_consent(:enabled)", body.model_dump())
+
+    @app.get("/api/v1/staff/finance/email-reminders")
+    def external_fee_policy(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("finance", "management"))
+            return {
+                "policy": connection.execute(text("SELECT * FROM portal.external_fee_policy()")).mappings().one(),
+                "deliveries": staff_operations.rows(connection, "SELECT * FROM portal.external_fee_delivery_report()"),
+            }
+
+    @app.put("/api/v1/staff/finance/email-reminders", status_code=204)
+    def set_external_fee_policy(body: staff_finance.ExternalFeePolicy, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management",), capability="finance")
+            staff_operations.run(connection, "SELECT portal.set_external_fee_policy(:enabled,:interval_days)", body.model_dump())
 
     @app.get("/api/v1/staff/finance/reminder-policy")
     def fee_reminder_policy(credentials: Bearer, response: Response):

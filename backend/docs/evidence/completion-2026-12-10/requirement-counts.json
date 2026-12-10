@@ -1,0 +1,17 @@
+{
+  "Student": {
+    "total": 86,
+    "statuses": {
+      "PARTIAL": 57,
+      "NOT IMPLEMENTED": 13,
+      "VERIFIED": 16
+    }
+  },
+  "Staff": {
+    "total": 180,
+    "statuses": {
+      "PARTIAL": 178,
+      "VERIFIED": 2
+    }
+  }
+}

@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { button, Card, Notice } from "@/components/ui";
 import { backendRequest, recordId, sessionPath } from "./backend";
-import { completeLesson, createLeave, createSupport, readNotifications, requestDocument, requestRevaluation, startQuiz, submitTeachingRating, submitFacultyTemplate, submitAssignment, submitQuiz, updateProfile, uploadFeeProof, updateSupport } from "./actions";
+import { completeLesson, createLeave, createSupport, readNotifications, requestDocument, requestRevaluation, startQuiz, submitTeachingRating, submitFacultyTemplate, setFeeEmailConsent, submitAssignment, submitQuiz, updateProfile, uploadFeeProof, updateSupport } from "./actions";
 
 import { AlumniView, ChatView, LibraryView, PlacementsView } from "./campus";
 
@@ -225,7 +225,11 @@ export async function StudentView({ view, id, lessonId, token, query }: { view: 
       }
       case "fees": {
         const data = obj(await get("/fees"));
-        return <><p>Outstanding: {money(data.outstanding_paise)} · Paid: {money(data.paid_paise)}</p>
+        const consent = obj(await get("/fee-email-consent"));
+        return <><form action={setFeeEmailConsent.bind(null, consent.enabled !== true)}>
+          <p>Fee reminder emails are {consent.enabled ? "enabled" : "disabled"}.</p>
+          <button className={button.secondary}>{consent.enabled ? "Stop fee emails" : "Allow fee reminder emails"}</button>
+        </form><p>Outstanding: {money(data.outstanding_paise)} · Paid: {money(data.paid_paise)}</p>
           {list(data.invoices).length > 0 && <Download file="fee-structure">Download fee structure</Download>}
           <Rows rows={list(data.invoices)} render={row => <>
             <strong>{text(row.reference)} · {text(row.description)}</strong>

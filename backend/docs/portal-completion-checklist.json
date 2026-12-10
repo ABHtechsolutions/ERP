@@ -456,7 +456,7 @@
       "migration": "Existing schema; inspect workflow-specific migration before changing records",
       "status": "PARTIAL",
       "acceptance": "assignment integration tests; normal UI/API workflow, denial, persistence and retry acceptance must be recorded for this row",
-      "evidence": "Baseline 67 frontend / 39 backend tests; this alone does not verify this individual requirement",
+      "evidence": "Original UI now offers assignment-specific PDF/DOCX/ZIP; PDF draft/submission browser passed, ZIP backend integration passed. DOCX and ZIP browser acceptance still open.",
       "dependency": "",
       "kind": "requirement"
     },
@@ -466,19 +466,18 @@
       "pdf_pages": "18\u201319",
       "area": "Assignments",
       "requirement": "Comments and saved draft",
-      "screen": "/assignments",
+      "screen": "/assignments/[id]",
       "endpoints": [
-        "GET /api/v1/me/assignments",
         "GET /api/v1/me/assignments/{assignment_id}",
-        "PUT /api/v1/me/assignments/{assignment_id}/submission",
+        "PUT /api/v1/me/assignments/{assignment_id}/draft",
         "POST /api/v1/me/assignments/{assignment_id}/submission",
-        "PUT /api/v1/me/assignments/{assignment_id}/draft"
+        "GET /api/v1/me/assignments/{assignment_id}/receipts/{receipt_id}/file"
       ],
       "permission_scope": "Own enrolled assignment",
-      "migration": "Existing schema; inspect workflow-specific migration before changing records",
-      "status": "PARTIAL",
-      "acceptance": "assignment integration tests; normal UI/API workflow, denial, persistence and retry acceptance must be recorded for this row",
-      "evidence": "Baseline 67 frontend / 39 backend tests; this alone does not verify this individual requirement",
+      "migration": "Existing assignment tables and RLS; no new migration",
+      "status": "VERIFIED",
+      "acceptance": "test_assignment_drafts_review_resubmission_and_quiz_attempts; portal-writes; portal-downloads; original Student UI synthetic draft/submission/history acceptance",
+      "evidence": "docs/evidence/completion-2026-12-10/assignment-ui-evidence.json; 45 backend and 98 frontend passing; protected downloads denied to unrelated Student and foreign reviewer",
       "dependency": "",
       "kind": "requirement"
     },
@@ -488,19 +487,18 @@
       "pdf_pages": "18\u201319",
       "area": "Assignments",
       "requirement": "Submission receipt and version history",
-      "screen": "/assignments",
+      "screen": "/assignments/[id]",
       "endpoints": [
-        "GET /api/v1/me/assignments",
         "GET /api/v1/me/assignments/{assignment_id}",
-        "PUT /api/v1/me/assignments/{assignment_id}/submission",
+        "PUT /api/v1/me/assignments/{assignment_id}/draft",
         "POST /api/v1/me/assignments/{assignment_id}/submission",
-        "PUT /api/v1/me/assignments/{assignment_id}/draft"
+        "GET /api/v1/me/assignments/{assignment_id}/receipts/{receipt_id}/file"
       ],
       "permission_scope": "Own enrolled assignment",
-      "migration": "Existing schema; inspect workflow-specific migration before changing records",
-      "status": "PARTIAL",
-      "acceptance": "assignment integration tests; normal UI/API workflow, denial, persistence and retry acceptance must be recorded for this row",
-      "evidence": "Baseline 67 frontend / 39 backend tests; this alone does not verify this individual requirement",
+      "migration": "Existing assignment tables and RLS; no new migration",
+      "status": "VERIFIED",
+      "acceptance": "test_assignment_drafts_review_resubmission_and_quiz_attempts; portal-writes; portal-downloads; original Student UI synthetic draft/submission/history acceptance",
+      "evidence": "docs/evidence/completion-2026-12-10/assignment-ui-evidence.json; 45 backend and 98 frontend passing; protected downloads denied to unrelated Student and foreign reviewer",
       "dependency": "",
       "kind": "requirement"
     },
@@ -510,19 +508,18 @@
       "pdf_pages": "18\u201319",
       "area": "Assignments",
       "requirement": "Protected submission download",
-      "screen": "/assignments",
+      "screen": "/assignments/[id]",
       "endpoints": [
-        "GET /api/v1/me/assignments",
         "GET /api/v1/me/assignments/{assignment_id}",
-        "PUT /api/v1/me/assignments/{assignment_id}/submission",
+        "PUT /api/v1/me/assignments/{assignment_id}/draft",
         "POST /api/v1/me/assignments/{assignment_id}/submission",
-        "PUT /api/v1/me/assignments/{assignment_id}/draft"
+        "GET /api/v1/me/assignments/{assignment_id}/receipts/{receipt_id}/file"
       ],
       "permission_scope": "Own enrolled assignment",
-      "migration": "Existing schema; inspect workflow-specific migration before changing records",
-      "status": "PARTIAL",
-      "acceptance": "assignment integration tests; normal UI/API workflow, denial, persistence and retry acceptance must be recorded for this row",
-      "evidence": "Baseline 67 frontend / 39 backend tests; this alone does not verify this individual requirement",
+      "migration": "Existing assignment tables and RLS; no new migration",
+      "status": "VERIFIED",
+      "acceptance": "test_assignment_drafts_review_resubmission_and_quiz_attempts; portal-writes; portal-downloads; original Student UI synthetic draft/submission/history acceptance",
+      "evidence": "docs/evidence/completion-2026-12-10/assignment-ui-evidence.json; 45 backend and 98 frontend passing; protected downloads denied to unrelated Student and foreign reviewer",
       "dependency": "",
       "kind": "requirement"
     },
@@ -770,10 +767,10 @@
         "GET /api/v1/me/timetable/{session_id}"
       ],
       "permission_scope": "Enrolled dated session",
-      "migration": "Existing schema; inspect workflow-specific migration before changing records",
-      "status": "PARTIAL",
-      "acceptance": "academic records integration tests; normal UI/API workflow, denial, persistence and retry acceptance must be recorded for this row",
-      "evidence": "Baseline 67 frontend / 39 backend tests; this alone does not verify this individual requirement",
+      "migration": "Existing scoped shared services; current head 0087_legacy_decision_audit",
+      "status": "VERIFIED",
+      "acceptance": "Normal original Student UI/API, scoped backend integration, persistence, protected downloads, invalid query and retry tests",
+      "evidence": "docs/evidence/completion-2026-12-10/{timetable-fee-ui-evidence,month-ui-evidence,timetable-changes-ui-evidence,fee-review-ui-evidence,finance-db-evidence}.json; 45 backend / 98 frontend tests and production build pass",
       "dependency": "",
       "kind": "requirement"
     },
@@ -790,10 +787,10 @@
         "GET /api/v1/me/timetable/{session_id}"
       ],
       "permission_scope": "Enrolled dated session",
-      "migration": "Existing schema; inspect workflow-specific migration before changing records",
-      "status": "PARTIAL",
-      "acceptance": "academic records integration tests; normal UI/API workflow, denial, persistence and retry acceptance must be recorded for this row",
-      "evidence": "Baseline 67 frontend / 39 backend tests; this alone does not verify this individual requirement",
+      "migration": "Existing scoped shared services; current head 0087_legacy_decision_audit",
+      "status": "VERIFIED",
+      "acceptance": "Normal original Student UI/API, scoped backend integration, persistence, protected downloads, invalid query and retry tests",
+      "evidence": "docs/evidence/completion-2026-12-10/{timetable-fee-ui-evidence,month-ui-evidence,timetable-changes-ui-evidence,fee-review-ui-evidence,finance-db-evidence}.json; 45 backend / 98 frontend tests and production build pass",
       "dependency": "",
       "kind": "requirement"
     },
@@ -810,10 +807,10 @@
         "GET /api/v1/me/timetable/{session_id}"
       ],
       "permission_scope": "Enrolled dated session",
-      "migration": "Existing schema; inspect workflow-specific migration before changing records",
-      "status": "PARTIAL",
-      "acceptance": "academic records integration tests; normal UI/API workflow, denial, persistence and retry acceptance must be recorded for this row",
-      "evidence": "Baseline 67 frontend / 39 backend tests; this alone does not verify this individual requirement",
+      "migration": "Existing scoped shared services; current head 0087_legacy_decision_audit",
+      "status": "VERIFIED",
+      "acceptance": "Normal original Student UI/API, scoped backend integration, persistence, protected downloads, invalid query and retry tests",
+      "evidence": "docs/evidence/completion-2026-12-10/{timetable-fee-ui-evidence,month-ui-evidence,timetable-changes-ui-evidence,fee-review-ui-evidence,finance-db-evidence}.json; 45 backend / 98 frontend tests and production build pass",
       "dependency": "",
       "kind": "requirement"
     },
@@ -830,10 +827,10 @@
         "GET /api/v1/me/timetable/{session_id}"
       ],
       "permission_scope": "Enrolled dated session",
-      "migration": "Existing schema; inspect workflow-specific migration before changing records",
-      "status": "PARTIAL",
-      "acceptance": "academic records integration tests; normal UI/API workflow, denial, persistence and retry acceptance must be recorded for this row",
-      "evidence": "Baseline 67 frontend / 39 backend tests; this alone does not verify this individual requirement",
+      "migration": "Existing scoped shared services; current head 0087_legacy_decision_audit",
+      "status": "VERIFIED",
+      "acceptance": "Normal original Student UI/API, scoped backend integration, persistence, protected downloads, invalid query and retry tests",
+      "evidence": "docs/evidence/completion-2026-12-10/{timetable-fee-ui-evidence,month-ui-evidence,timetable-changes-ui-evidence,fee-review-ui-evidence,finance-db-evidence}.json; 45 backend / 98 frontend tests and production build pass",
       "dependency": "",
       "kind": "requirement"
     },
@@ -986,17 +983,13 @@
       "requirement": "Fee structure download",
       "screen": "/fees",
       "endpoints": [
-        "GET /api/v1/me/fees",
-        "GET /api/v1/me/fees/structure",
-        "PUT /api/v1/me/fees/invoices/{invoice_id}/payments/{payment_id}",
-        "PUT /api/v1/me/fees/sandbox/{payment_id}",
-        "GET /api/v1/me/fees/receipts/{payment_id}"
+        "GET /api/v1/me/fees/structure"
       ],
       "permission_scope": "Own shared ledger",
-      "migration": "Existing schema; inspect workflow-specific migration before changing records",
-      "status": "PARTIAL",
-      "acceptance": "finance integration tests; normal UI/API workflow, denial, persistence and retry acceptance must be recorded for this row",
-      "evidence": "Baseline 67 frontend / 39 backend tests; this alone does not verify this individual requirement",
+      "migration": "Existing scoped shared services; current head 0087_legacy_decision_audit",
+      "status": "VERIFIED",
+      "acceptance": "Normal original Student UI/API, scoped backend integration, persistence, protected downloads, invalid query and retry tests",
+      "evidence": "docs/evidence/completion-2026-12-10/{timetable-fee-ui-evidence,month-ui-evidence,timetable-changes-ui-evidence,fee-review-ui-evidence,finance-db-evidence}.json; 45 backend / 98 frontend tests and production build pass",
       "dependency": "",
       "kind": "requirement"
     },
@@ -1030,17 +1023,13 @@
       "requirement": "Offline proof upload",
       "screen": "/fees",
       "endpoints": [
-        "GET /api/v1/me/fees",
-        "GET /api/v1/me/fees/structure",
-        "PUT /api/v1/me/fees/invoices/{invoice_id}/payments/{payment_id}",
-        "PUT /api/v1/me/fees/sandbox/{payment_id}",
-        "GET /api/v1/me/fees/receipts/{payment_id}"
+        "PUT /api/v1/me/fees/invoices/{invoice_id}/payments/{payment_id}?method=bank_transfer"
       ],
       "permission_scope": "Own shared ledger",
-      "migration": "Existing schema; inspect workflow-specific migration before changing records",
-      "status": "PARTIAL",
-      "acceptance": "finance integration tests; normal UI/API workflow, denial, persistence and retry acceptance must be recorded for this row",
-      "evidence": "Baseline 67 frontend / 39 backend tests; this alone does not verify this individual requirement",
+      "migration": "Existing scoped shared services; current head 0087_legacy_decision_audit",
+      "status": "VERIFIED",
+      "acceptance": "Normal original Student UI/API, scoped backend integration, persistence, protected downloads, invalid query and retry tests",
+      "evidence": "docs/evidence/completion-2026-12-10/{timetable-fee-ui-evidence,month-ui-evidence,timetable-changes-ui-evidence,fee-review-ui-evidence,finance-db-evidence}.json; 45 backend / 98 frontend tests and production build pass",
       "dependency": "",
       "kind": "requirement"
     },
@@ -1050,19 +1039,17 @@
       "pdf_pages": "21\u201322",
       "area": "Fees",
       "requirement": "Payment verification and receipt",
-      "screen": "/fees",
+      "screen": "/fees; Staff Finance \u2192 Payment review",
       "endpoints": [
+        "PUT /api/v1/staff/fees/offline/{payment_id}/decision",
         "GET /api/v1/me/fees",
-        "GET /api/v1/me/fees/structure",
-        "PUT /api/v1/me/fees/invoices/{invoice_id}/payments/{payment_id}",
-        "PUT /api/v1/me/fees/sandbox/{payment_id}",
         "GET /api/v1/me/fees/receipts/{payment_id}"
       ],
       "permission_scope": "Own shared ledger",
-      "migration": "Existing schema; inspect workflow-specific migration before changing records",
-      "status": "PARTIAL",
-      "acceptance": "finance integration tests; normal UI/API workflow, denial, persistence and retry acceptance must be recorded for this row",
-      "evidence": "Baseline 67 frontend / 39 backend tests; this alone does not verify this individual requirement",
+      "migration": "Existing scoped shared services; current head 0087_legacy_decision_audit",
+      "status": "VERIFIED",
+      "acceptance": "Normal original Student UI/API, scoped backend integration, persistence, protected downloads, invalid query and retry tests",
+      "evidence": "docs/evidence/completion-2026-12-10/{timetable-fee-ui-evidence,month-ui-evidence,timetable-changes-ui-evidence,fee-review-ui-evidence,finance-db-evidence}.json; 45 backend / 98 frontend tests and production build pass",
       "dependency": "",
       "kind": "requirement"
     },
@@ -4731,10 +4718,10 @@
         "PUT /api/v1/staff/admissions/{admission_id}/enrollment"
       ],
       "permission_scope": "Institution + active role + department/offering/mentee allocation; independent approval where applicable",
-      "migration": "Inspect implementation through 0080; no speculative new migration",
+      "migration": "0081\u20130087; see staff-data-architecture.md",
       "status": "PARTIAL",
       "acceptance": "Existing Staff integration suite plus per-workflow browser acceptance and cross-role/cross-institution denials",
-      "evidence": "39 baseline backend tests passed; older Working labels require criterion-level reconciliation",
+      "evidence": "45 backend tests pass with tenant/scope/retry coverage; see integration-checks.json and staff-extension-ui-evidence.json. Full parent requirement remains PARTIAL.",
       "dependency": "Admissions records proposed.",
       "kind": "requirement",
       "parent": "S20"
@@ -5879,10 +5866,10 @@
         "PUT /api/v1/staff/academic-alert-policy"
       ],
       "permission_scope": "Institution + active role + department/offering/mentee allocation; independent approval where applicable",
-      "migration": "Inspect implementation through 0080; no speculative new migration",
+      "migration": "0081\u20130087; see staff-data-architecture.md",
       "status": "PARTIAL",
       "acceptance": "Existing Staff integration suite plus per-workflow browser acceptance and cross-role/cross-institution denials",
-      "evidence": "39 baseline backend tests passed; older Working labels require criterion-level reconciliation",
+      "evidence": "45 backend tests pass with tenant/scope/retry coverage; see integration-checks.json and staff-extension-ui-evidence.json. Full parent requirement remains PARTIAL.",
       "dependency": "Existing courses, offerings, sessions; allocation model proposed.",
       "kind": "requirement",
       "parent": "S25"
@@ -6675,10 +6662,10 @@
         "GET /api/v1/staff/notices/{notice_id}/attachment"
       ],
       "permission_scope": "Institution + active role + department/offering/mentee allocation; independent approval where applicable",
-      "migration": "Inspect implementation through 0080; no speculative new migration",
+      "migration": "0081\u20130087; see staff-data-architecture.md",
       "status": "PARTIAL",
       "acceptance": "Existing Staff integration suite plus per-workflow browser acceptance and cross-role/cross-institution denials",
-      "evidence": "39 baseline backend tests passed; older Working labels require criterion-level reconciliation",
+      "evidence": "45 backend tests pass with tenant/scope/retry coverage; see integration-checks.json and staff-extension-ui-evidence.json. Full parent requirement remains PARTIAL.",
       "dependency": "Shared notices and outbox, external channels depend on provider policy.",
       "kind": "requirement",
       "parent": "S29"
@@ -6909,10 +6896,10 @@
         "GET /api/v1/staff/audit-summary.csv"
       ],
       "permission_scope": "Institution + active role + department/offering/mentee allocation; independent approval where applicable",
-      "migration": "Inspect implementation through 0080; no speculative new migration",
+      "migration": "0081\u20130087; see staff-data-architecture.md",
       "status": "PARTIAL",
       "acceptance": "Existing Staff integration suite plus per-workflow browser acceptance and cross-role/cross-institution denials",
-      "evidence": "39 baseline backend tests passed; older Working labels require criterion-level reconciliation",
+      "evidence": "45 backend tests pass with tenant/scope/retry coverage; see integration-checks.json and staff-extension-ui-evidence.json. Full parent requirement remains PARTIAL.",
       "dependency": "Audit model and retention policy.",
       "kind": "requirement",
       "parent": "S31"
@@ -7964,5 +7951,6 @@
   "totals": {
     "atomic_requirements": 266,
     "groups": 36
-  }
+  },
+  "latest_verified_checkpoint": "45 backend tests / 98 frontend tests; 34 concurrent browser checks; restored actual synthetic Supabase snapshot with 122 matching table counts and eight valid logins. Criteria not independently reconciled remain PARTIAL."
 }

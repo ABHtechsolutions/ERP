@@ -58,3 +58,31 @@ it.each(["reply","closed","feedback"])("saves Student ticket %s with a stable re
  expect(String(fetcher.mock.calls[0][0])).toContain("/me/support/ticket-1/actions");
  expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({id:"10000000-0000-4000-8000-000000000001",action,detail:"Synthetic support response"});
 });
+
+it.each([true,false])("saves and withdraws fee reminder consent (%s)",async enabled=>{
+ const fetcher=setup();await portalForm("portalFeeConsent",{enabled},new FormData());
+ expect(String(fetcher.mock.calls[0][0])).toContain("/me/fee-email-consent");
+ expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({enabled});
+});
+
+it("saves assignment comments as a draft without claiming a submission",async()=>{
+ const fetcher=setup();await portalForm("portalAssignment",{assignmentId:"assignment-1",mode:"draft",comment:"Synthetic draft"},new FormData());
+ expect(String(fetcher.mock.calls[0][0])).toContain("/me/assignments/assignment-1/draft");expect(fetcher.mock.calls[0][1].method).toBe("PUT");
+ expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({comment:"Synthetic draft"});
+});
+it("passes the saved draft to final submission and preserves its server receipt",async()=>{
+ const fetcher=setup();fetcher.mockResolvedValue(Response.json({receipt_id:"receipt-1"}));
+ expect(await portalForm("portalAssignment",{assignmentId:"assignment-1",mode:"submit",comment:"Final comment"},new FormData())).toEqual({message:"Submitted. Receipt receipt-1."});
+ expect(String(fetcher.mock.calls[0][0])).toContain("/submission");expect(fetcher.mock.calls[0][1].method).toBe("POST");
+});
+it("rejects an unsupported assignment file before sending it",async()=>{
+ const fetcher=setup(),form=new FormData();form.set("file",new File(["executable"],"unsafe.exe"));
+ await expect(portalForm("portalAssignment",{assignmentId:"assignment-1",mode:"submit",comment:""},form)).rejects.toThrow("PDF, DOCX or ZIP");expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("submits a stable bank-transfer operation with PDF bytes without marking the invoice paid",async()=>{
+ const fetcher=setup(),form=new FormData();form.set("operationKey","10000000-0000-4000-8000-000000000001");form.set("file",new File(["%PDF-1.4\n%%EOF"],"proof.pdf"));
+ const result=await portalForm("portalFeeProof",{invoiceId:"invoice-1"},form);
+ expect(String(fetcher.mock.calls[0][0])).toContain("/me/fees/invoices/invoice-1/payments/10000000-0000-4000-8000-000000000001?method=bank_transfer");
+ expect(fetcher.mock.calls[0][1].method).toBe("PUT");expect(fetcher.mock.calls[0][1].headers.get("Content-Type")).toBe("application/pdf");expect(result.message).toContain("balance has not changed");
+});

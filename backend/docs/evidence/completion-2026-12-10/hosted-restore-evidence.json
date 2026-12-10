@@ -1,0 +1,14 @@
+{
+  "status": "PASS",
+  "source": "dedicated synthetic Supabase project",
+  "source_migration": "0087_legacy_decision_audit",
+  "read_only_repeatable_snapshot": true,
+  "restored_tables": 122,
+  "all_table_counts_match": true,
+  "restored_Student_logins": 4,
+  "restored_Staff_logins": 4,
+  "restored_role_sets_match": true,
+  "vendor_storage_metadata_statements_removed": 890,
+  "original_Mac_database": "Not accessed",
+  "restore_database": "fresh socket-only hosted_restore_test"
+}

@@ -67,6 +67,7 @@ export function ActionForm({ form, options = {}, defaults = {}, hidden = {}, fie
       const data = new FormData(element);
       for (const field of list.filter((f) => f.type === "file")) {
         const file = data.get(field.name) as File | null;
+        if (!file?.size && field.optional) continue;
         const problem = !file?.size ? "Choose a file." : file.size > 10 * 1024 * 1024 ? "That file is over the 10 MB limit." : "";
         if (problem) return setError(field.name, { message: problem });
       }

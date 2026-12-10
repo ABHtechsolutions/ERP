@@ -483,6 +483,11 @@ def test_assignment_drafts_review_resubmission_and_quiz_attempts(portal):
         assert client.get(queue, headers=reviewer).json() == []
         body = {"comment": "Submitted answer"}
         receipt = client.post(path + "/submission", json=body, headers=first).raise_for_status().json()
+        download = path + "/receipts/" + receipt["receipt_id"] + "/file"
+        assert client.get(download, headers=first).content == buffer.getvalue()
+        assert client.get(download, headers=second).status_code == 404
+        assert client.get(download, headers=remote_reviewer).status_code == 404
+        assert client.get(download.replace(assignment["id"], str(uuid4())), headers=first).status_code == 404
         assert receipt["comment"] == body["comment"]
         assert client.post(path + "/submission", json=body, headers=first).json() == receipt
         assert client.get(path, headers=first).json()["draft"] is None
@@ -593,6 +598,10 @@ def test_student_services_decisions_and_published_documents(portal):
         assert client.get("/api/v1/staff/leave-requests", headers=reviewer).json()[0]["id"] == leave["id"]
         for _ in range(2):
             assert client.put(decision_path, headers=reviewer, json=decision).status_code == 204
+        with owner.connect() as connection:
+            audit = connection.execute(text("SELECT actor_id,before_status,after_status FROM portal.legacy_decision_audit WHERE record_id=:id"), {"id":leave["id"]}).one()
+            assert audit.before_status == "pending" and audit.after_status == "approved"
+        assert client.get("/api/v1/staff/audit/legacy-decisions", headers=reviewer).status_code == 401
         notifications = client.get("/api/v1/me/notifications", headers=first).json()
         assert [item["kind"] for item in notifications].count("leave_decision") == 1
         assert client.get("/api/v1/me/leave-requests/" + leave["id"], headers=first).json()["review_note"] == decision["note"]
@@ -763,6 +772,9 @@ def test_student_services_decisions_and_published_documents(portal):
         assert client.put(issue_document, headers=remote, json=doc).status_code == 404
         assert client.put(issue_document, headers=reviewer, json=doc).status_code == 204
         assert client.put(issue_document, headers=reviewer, json=doc).status_code == 204
+        with owner.connect() as connection:
+            audit = connection.execute(text("SELECT before_status,after_status FROM portal.legacy_decision_audit WHERE record_id=:id"), {"id":document}).one()
+            assert audit.before_status == "pending" and audit.after_status == "issued"
         events = client.get("/api/v1/me/notifications", headers=first).raise_for_status().json()
         for kind, record in (("payment_outcome", payment), ("document_decision", document)):
             event, = [item for item in events if item["kind"] == kind and item["record_id"] == record]
@@ -924,3 +936,27 @@ def test_faculty_publication_gradebook_and_notification_isolation(portal):
         assert client.get(history, headers=remote, params={"session_id": session_id}).json() == []
         inbox = client.get("/api/v1/me/notifications", headers=first).json()
         assert sum(item["kind"] == "attendance_published" and item["record_id"] == session_id for item in inbox) == 1
+
+
+def test_original_ui_bootstrap_reuses_scoped_services_without_cross_tenant_cache(portal):
+    _, runtime, owner, _, password = portal
+    prefix = "bootstrap-" + secrets.token_hex(4)
+    seed_demo(owner, password, ((prefix, "Synthetic dashboard", ("First", "Second")),
+                                (prefix + "-other", "Other dashboard", ("Other",))))
+    with TestClient(create_app(runtime.url.render_as_string(hide_password=False), secrets.token_urlsafe(48), demo_enabled=True)) as client:
+        path = "/api/v1/me/ui-bootstrap?anchor=2026-12-10"
+        assert client.get(path).status_code == 401
+        projections = []
+        for institution in (prefix, prefix + "-other"):
+            tokens = client.post("/api/v1/auth/login", json={"institution": institution,"identifier": "CSE001","password": password}).raise_for_status().json()
+            headers = bearer(tokens)
+            response = client.get(path, headers=headers).raise_for_status()
+            assert response.headers["cache-control"] == "no-store"
+            data = response.json()
+            # Every bundled projection must have exactly the same scoped contents as its normal API.
+            for key, value in data.items():
+                assert value == client.get("/api/v1" + key, headers=headers).raise_for_status().json(), key
+            projections.append(data)
+            assert client.get(path.replace("2026-12-10", "0001-01-01"), headers=headers).status_code == 422
+        first_courses = {row["id"] for row in projections[0]["/me/courses"]}
+        assert first_courses and first_courses.isdisjoint({row["id"] for row in projections[1]["/me/courses"]})

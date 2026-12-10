@@ -1,0 +1,35 @@
+{
+  "status": "PASS",
+  "invoice": "0410e216-e76d-4ca8-83f0-68e630a23d32",
+  "session": "680a2d69-7ca8-4c35-afd7-18d4851c9b29",
+  "checks": [
+    {
+      "check": "Published Professor 9/10 and feedback appear in original Student assignment page",
+      "status": "PASS"
+    },
+    {
+      "check": "Coordinator published class appears in Student 31-day timetable",
+      "status": "PASS"
+    },
+    {
+      "check": "Protected calendar and CSV downloads include stored timetable data",
+      "status": "PASS"
+    },
+    {
+      "check": "Student opens persisted class details and HTTPS joining link",
+      "status": "PASS"
+    },
+    {
+      "check": "Student PDF transfer proof saved with pending verification and no immediate credit",
+      "status": "PASS"
+    },
+    {
+      "check": "Pending transfer proof survives refresh",
+      "status": "PASS"
+    },
+    {
+      "check": "Finance sees Student transfer proof in shared verification queue",
+      "status": "PASS"
+    }
+  ]
+}

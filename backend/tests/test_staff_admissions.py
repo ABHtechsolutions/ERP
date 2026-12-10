@@ -65,6 +65,16 @@ def test_admissions_offer_payment_and_enrollment_share_student_records(tmp_path)
         finance = select("finance","finance")
         coordinator_headers = select("coordinator","academic_coordinator")
         base = "/api/v1/staff/admissions"
+        counselors = client.get(base + "/counselors", headers=manager).raise_for_status().json()
+        assert str(counselor_id) in {row["id"] for row in counselors}
+        assert client.get(base + "/counselors", headers=counselor).status_code == 403
+        assert client.get(base + "/counselors", headers=outsider).json() == []
+        course_plan = f"/api/v1/staff/admission-programs/{program}/offerings"
+        plans = client.get(course_plan, headers=coordinator_headers).raise_for_status().json()
+        assert any(row["offering_id"] == str(offering) and not row["enabled"] for row in plans)
+        assert client.get(course_plan, headers=manager).status_code == 403
+        assert client.get(f"/api/v1/staff/admission-programs/{uuid4()}/offerings",
+                          headers=coordinator_headers).json() == []
         admission_id = str(uuid4())
         path = f"{base}/{admission_id}"
         public = f"/api/v1/admissions/{admission_id}"
@@ -106,9 +116,29 @@ def test_admissions_offer_payment_and_enrollment_share_student_records(tmp_path)
         assert client.put(interview,headers=counselor,json={**detail,"location":"New synthetic room"}).status_code == 204
         assert client.get(interview,headers=manager).json()["location"] == "New synthetic room"
         assert client.get(interview,headers=outsider).json() is None
+        from scripts.run_admission_calendar import SyntheticCalendar, run as sync_calendar
+        provider = SyntheticCalendar(tmp_path / "calendar")
+        assert sync_calendar(owner, foreign, provider, synthetic=True) == 0
+        assert sync_calendar(owner, campus, provider, synthetic=True) == 1
+        assert sync_calendar(owner, campus, provider, synthetic=True) == 0
+        [synced_file] = list((tmp_path / "calendar").glob("*.ics"))
+        assert synced_file.read_text().count("BEGIN:VEVENT") == 1
+        sync_status = client.get(path + "/calendar-status", headers=counselor).raise_for_status().json()
+        assert sync_status["synced_sequence"] == 1 and sync_status["delivered_at"]
+        assert client.get(path + "/calendar-status", headers=other).status_code == 404
+        assert client.get(path + "/calendar-status", headers=outsider).status_code == 404
+        # A revised interview updates its existing calendar resource.
+        revised = {**detail, "location": "Third synthetic room"}
+        assert client.put(interview, headers=counselor, json=revised).status_code == 204
+        assert sync_calendar(owner, campus, provider, synthetic=True) == 1
+        assert len(list((tmp_path / "calendar").glob("*.ics"))) == 1
+        assert "Third synthetic room" in synced_file.read_text()
+        # Preserve the baseline calendar assertions below.
+        assert client.put(interview, headers=counselor, json={**detail, "location": "New synthetic room"}).status_code == 204
+        assert sync_calendar(owner, campus, provider, synthetic=True) == 1
         calendar = client.get(interview+".ics",headers=counselor).raise_for_status()
         assert "BEGIN:VCALENDAR" in calendar.text and "LOCATION:New synthetic room" in calendar.text
-        assert "SEQUENCE:1" in calendar.text
+        assert "SEQUENCE:3" in calendar.text
         assert client.put(interview,headers=counselor,json={**detail,"location":"New synthetic room"}).status_code == 204
         assert client.get(interview+".ics",headers=counselor).content == calendar.content
         assert client.get(interview+".ics",headers=outsider).status_code == 404
@@ -137,16 +167,33 @@ def test_admissions_offer_payment_and_enrollment_share_student_records(tmp_path)
         assert entry["stage"] == "accepted" and entry["fees_due_paise"] == 9500 and entry["email"] is None
         assert client.put(path+"/enrollment", headers=counselor).status_code == 409
 
+        adjustment = str(uuid4())
+        assert client.post("/api/v1/staff/finance/adjustments", headers=finance, json={
+            "id":adjustment,"invoice_id":entry["invoice_id"],"kind":"concession",
+            "amount_paise":1500,"reason":"Synthetic admission scholarship"}).status_code == 204
+        assert client.put(f"/api/v1/staff/finance/adjustments/{adjustment}/decision", headers=manager,
+                          json={"outcome":"approved","reason":"Synthetic independent approval"}).status_code == 204
+        assert client.get(base, headers=finance).json()[0]["fees_due_paise"] == 8000
+
         payment = str(uuid4())
         assert client.put(path+f"/transfers/{payment}", headers=counselor, json=files).status_code == 403
         assert client.put(path+f"/transfers/{payment}", headers=finance, json=files).status_code == 204
         assert client.put(path+f"/transfers/{payment}", headers=finance, json=files).status_code == 204
+        assert client.get("/api/v1/staff/fees/offline", headers=finance).json()[0]["amount_paise"] == 8000
         assert client.put(f"/api/v1/staff/fees/offline/{payment}/decision", headers=finance,
                           json={"settled":True,"note":"Synthetic bank transfer"}).status_code == 204
         assert client.put(path+"/enrollment", headers=counselor).status_code == 409
+        readiness = client.get(path + "/readiness", headers=counselor).raise_for_status().json()
+        assert readiness["payment_settled"] and readiness["published_courses"] == 0 and not readiness["can_enroll"]
+        assert client.get(path + "/readiness", headers=other).status_code == 404
+        assert client.get(path + "/readiness", headers=outsider).status_code == 404
+        assert "Academic Coordination" in client.put(path + "/enrollment", headers=counselor).json()["detail"]
         plan = f"/api/v1/staff/admission-programs/{program}/offerings/{offering}"
         assert client.put(plan, headers=manager, json={"enabled":True}).status_code == 403
         assert client.put(plan, headers=coordinator_headers, json={"enabled":True}).status_code == 204
+        assert client.get(path + "/readiness", headers=counselor).json()["can_enroll"]
+        assert next(row for row in client.get(course_plan, headers=coordinator_headers).json()
+                    if row["offering_id"] == str(offering))["enabled"]
         first = client.put(path+"/enrollment", headers=counselor).raise_for_status().json()["token"]
         activation = client.put(path+"/enrollment", headers=counselor).raise_for_status().json()["token"]
         new_password = secrets.token_urlsafe(24)
@@ -196,7 +243,7 @@ def test_admissions_offer_payment_and_enrollment_share_student_records(tmp_path)
         assert client.get(communications,headers=outsider).json() == []
         queued = client.get(communications,headers=manager).raise_for_status().json()
         assert sum(row["kind"]=="manual" for row in queued) == 1
-        assert sum(row["kind"]=="interview" for row in queued) == 2
+        assert sum(row["kind"]=="interview" for row in queued) == 4
         assert any(row["kind"]=="stage" and row["note"]=="enrolled" for row in queued)
         def fail(*args):
             raise OSError("Synthetic failure")

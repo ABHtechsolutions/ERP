@@ -1,0 +1,11 @@
+{
+  "status": "PASS",
+  "invoice": "0410e216-e76d-4ca8-83f0-68e630a23d32",
+  "payment_count": 1,
+  "stored_pdf_matches_uploaded_file": true,
+  "payment_state": "settled",
+  "paid_paise": 12345,
+  "outstanding_paise": 0,
+  "transaction": "read-only",
+  "source": "dedicated synthetic Supabase project"
+}

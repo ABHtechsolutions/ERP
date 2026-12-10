@@ -1,0 +1,26 @@
+{
+  "status": "PASS",
+  "assignment": "4f2454cb-f0cb-47b6-ac27-7c55f8855af4",
+  "checks": [
+    {
+      "check": "Professor assignment visible to enrolled QA Student in original UI",
+      "status": "PASS"
+    },
+    {
+      "check": "PDF draft and comment persist after full reload",
+      "status": "PASS"
+    },
+    {
+      "check": "Student submits saved draft file without reupload and receives receipt",
+      "status": "PASS"
+    },
+    {
+      "check": "Student resubmission retains earlier version and comment",
+      "status": "PASS"
+    },
+    {
+      "check": "Latest and historical PDF downloads return authorized stored bytes",
+      "status": "PASS"
+    }
+  ]
+}

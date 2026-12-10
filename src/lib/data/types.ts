@@ -3,6 +3,8 @@ import type { Row, TableName } from "../schema.ts";
 export type NewRow<K extends TableName> = Omit<Row<K>, "id"> & { id?: string };
 
 export interface Reader {
+  /** Optional request-local shared projection for the original home screen. */
+  prefetchDashboard?(): Promise<Record<string, unknown>>;
   /** Rows matching every field in `where`. Order is not guaranteed; sort in the caller. */
   list<K extends TableName>(table: K, where?: Partial<Row<K>>): Promise<Row<K>[]>;
 }

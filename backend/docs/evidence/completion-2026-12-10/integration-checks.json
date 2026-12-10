@@ -1,0 +1,39 @@
+{
+  "migration_head": "0087_legacy_decision_audit",
+  "database_target": "fresh disposable socket-only PostgreSQL; separately backed-up dedicated synthetic Supabase test project",
+  "backend_tests": 45,
+  "frontend_tests": 98,
+  "production_build": "PASS",
+  "upgrade": {
+    "from": "0080_hod_department_workflows",
+    "to": "0087_legacy_decision_audit",
+    "existing_tables_with_unchanged_rows": 115
+  },
+  "restore": "PASS ten shared table counts and Alembic head match",
+  "background_acceptance": {
+    "Student_logins": 4,
+    "Staff_logins": 4,
+    "assigned_roles": 13,
+    "synthetic_profile_writes_verified_directly_in_Supabase": 4,
+    "checks": 27,
+    "temporary_profile_values_restored": true
+  },
+  "original_Mac_database": "Not accessed or modified",
+  "GitHub_main": "Not modified",
+  "provider_delivery": "Live providers remain unverified; synthetic tests do not establish live delivery",
+  "concurrency": {
+    "status": "PASS",
+    "browser_checks": 34,
+    "concurrent_people": 4,
+    "assigned_Staff_roles": 13,
+    "post_restart_Student_persistence_checks": 4
+  },
+  "actual_Supabase_restore": {
+    "status": "PASS",
+    "tables": 122,
+    "Student_logins": 4,
+    "Staff_logins": 4,
+    "vendor_storage_metadata_only_removed": 890
+  },
+  "lint": "PASS changed native workflow screens and adapters"
+}

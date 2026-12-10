@@ -1,0 +1,29 @@
+{
+  "status": "PASS",
+  "checks": [
+    {
+      "check": "Full December month contains 31 dated sections",
+      "status": "PASS"
+    },
+    {
+      "check": "Next month crosses December to January correctly",
+      "status": "PASS"
+    },
+    {
+      "check": "Month download uses exact selected calendar-month bounds",
+      "status": "PASS"
+    },
+    {
+      "check": "Student day filter shows 1 dated sections",
+      "status": "PASS"
+    },
+    {
+      "check": "Student week filter shows 7 dated sections",
+      "status": "PASS"
+    },
+    {
+      "check": "Student downloads protected shared-ledger fee structure PDF",
+      "status": "PASS"
+    }
+  ]
+}

@@ -43,7 +43,7 @@ def check(settings, mail: tuple[str, ...]) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mail", action="append", default=[],
-                        choices=("RECOVERY", "STAFF_INVITATION", "ADMISSIONS", "GUARDIAN"))
+                        choices=("RECOVERY", "STAFF_INVITATION", "ADMISSIONS", "GUARDIAN", "FEE_REMINDER"))
     args = parser.parse_args()
     errors = check(os.environ, tuple(args.mail))
     for error in errors:

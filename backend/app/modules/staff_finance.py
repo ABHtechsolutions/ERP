@@ -75,3 +75,8 @@ class FeeAdjustmentDecision(BaseModel):
 
 class OfflineRefundReference(BaseModel):
     reference: Reference
+
+
+class ExternalFeePolicy(BaseModel):
+    enabled: bool
+    interval_days: Annotated[int, Field(strict=True, ge=1, le=365)]

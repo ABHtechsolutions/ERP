@@ -1,0 +1,33 @@
+{
+  "status": "PASS",
+  "checks": [
+    {
+      "check": "Management saves active Support responder through normal Staff UI",
+      "status": "PASS"
+    },
+    {
+      "check": "Management maps synthetic program to department",
+      "status": "PASS"
+    },
+    {
+      "check": "Coordinator creates scoped synthetic section",
+      "status": "PASS"
+    },
+    {
+      "check": "Coordinator deactivates synthetic section without changing existing Student allocations",
+      "status": "PASS"
+    },
+    {
+      "check": "Management reads and resaves current fee email policy without enabling external delivery",
+      "status": "PASS"
+    },
+    {
+      "check": "Student fee email consent true persists after reload",
+      "status": "PASS"
+    },
+    {
+      "check": "Student fee email consent false persists after reload",
+      "status": "PASS"
+    }
+  ]
+}

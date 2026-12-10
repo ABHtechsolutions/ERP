@@ -27,7 +27,7 @@ def make_engine(database_url: str):
         # instead of opening one connection for every simultaneous UI request.
         # Three connections per process also leaves room for four local backends
         # against the verified 15-client testing pool. Identity is transaction-local.
-        options.update(pool_size=3, max_overflow=0, pool_timeout=15, pool_recycle=300)
+        options.update(pool_size=3, max_overflow=0, pool_timeout=30, pool_recycle=300)
         # Remain compatible with transaction-mode poolers too.
         options['connect_args']['prepare_threshold'] = None
     return create_engine(url, **options)

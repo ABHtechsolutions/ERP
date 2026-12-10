@@ -49,6 +49,7 @@ class Assignment(BaseModel):
     id: UUID
     title: str
     instructions: str
+    offering_id: UUID
     course_code: str
     course_title: str
     due_at: datetime
@@ -95,8 +96,8 @@ def upcoming(connection: Connection) -> list[UpcomingAssignment]:
 def list_assignments(connection: Connection, assignment_id: UUID | None = None, *,
                      offering_id: UUID | None = None) -> list[Assignment]:
     rows = connection.execute(text("""
-        SELECT a.id, a.title, a.instructions, c.code AS course_code, c.title AS course_title, a.due_at,
-               a.maximum_marks, a.file_types, a.attempt_limit, a.late_until, r.score, CASE WHEN r.state <> 'Under review' THEN r.feedback END AS feedback, r.resubmit_until,
+        SELECT a.id, a.offering_id, a.title, a.instructions, c.code AS course_code, c.title AS course_title, a.due_at,
+               a.maximum_marks, a.file_types, a.attempt_limit, a.late_until, CASE WHEN r.state = 'Graded' THEN r.score END AS score, CASE WHEN r.state <> 'Under review' THEN r.feedback END AS feedback, r.resubmit_until,
                COALESCE(r.state, CASE WHEN s.submitted_at IS NOT NULL THEN 'Submitted'
                     WHEN coalesce(a.late_until,a.due_at) < statement_timestamp() THEN 'Overdue'
                     WHEN d.updated_at IS NOT NULL THEN 'Draft saved' ELSE 'Pending' END) AS status,
@@ -319,3 +320,14 @@ def record_review(connection: Connection, receipt_id: UUID, body: ReviewInput) -
               "invalid": (422, "Check the marks, feedback and revised deadline. Grading requires configured maximum marks.")}
     if outcome != "ok":
         raise HTTPException(*errors[outcome])
+
+
+def student_file(connection: Connection, assignment_id: UUID, receipt_id: UUID):
+    # The existing submission policy restricts both institution and Student ownership.
+    row = connection.execute(text("""
+        SELECT filename, file_data FROM portal.assignment_submissions
+        WHERE assignment_id=:assignment AND receipt_id=:receipt
+    """), {"assignment": assignment_id, "receipt": receipt_id}).mappings().one_or_none()
+    if row is None:
+        raise HTTPException(404, "Submission not found")
+    return row
