@@ -1,0 +1,17 @@
+{
+  "status": "PASS",
+  "checks": [
+    {
+      "check": "Invalid Staff password keeps the exact safe credential error",
+      "status": "PASS"
+    },
+    {
+      "check": "Role transition locks old form/navigation actions until the new scoped workspace is ready",
+      "status": "PASS"
+    },
+    {
+      "check": "Revoked Staff session returns to sign-in with clear guidance and cleared password",
+      "status": "PASS"
+    }
+  ]
+}

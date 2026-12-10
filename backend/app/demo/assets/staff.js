@@ -17,6 +17,8 @@ const panel = document.querySelector("#workflow-panel");
 let access;
 let refresh;
 let mentorRiskTimer;
+let workspaceBusy = false;
+let workspaceActionStates;
 const factorRow = document.querySelector("#staff-factor-row");
 
 async function api(path, method = "GET", body) {
@@ -24,12 +26,34 @@ async function api(path, method = "GET", body) {
   const headers = { Accept: "application/json" };
   if (token) headers.Authorization = "Bearer " + token;
   if (body) headers["Content-Type"] = "application/json";
-  const response = await fetch("/api/v1/staff" + path, {
-    method, headers, body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = response.status === 204 ? null : await response.json();
-  if (response.status === 401) { const error = new Error("Invalid ID or password."); error.status = 401; throw error; }
+  let response;
+  try {
+    response = await fetch("/api/v1/staff" + path, {
+      method, headers, body: body ? JSON.stringify(body) : undefined,
+      redirect: "error", signal: AbortSignal.timeout(30000),
+    });
+  } catch {
+    const error = new Error("The Staff portal is temporarily unavailable. Please try again.");
+    error.status = 503;
+    throw error;
+  }
   if (token !== access) throw new Error("The active workspace changed.");
+  if (response.status === 401) {
+    const expiredSession = Boolean(token) && !path.startsWith("/auth/");
+    if (expiredSession) reset();
+    const error = new Error(expiredSession ? "Your Staff session has ended. Sign in again." : "Invalid ID or password.");
+    error.status = 401;
+    throw error;
+  }
+  let data = null;
+  if (response.status !== 204) {
+    try { data = await response.json(); }
+    catch {
+      const error = new Error("The Staff portal returned an unavailable response. Please try again.");
+      error.status = 503;
+      throw error;
+    }
+  }
   if (response.status === 204) return;
   if (!response.ok) {
     const error = new Error(typeof data.detail === "string" ? data.detail : "Please check your entries.");
@@ -116,6 +140,7 @@ function render(data) {
   for (const role of data.roles) roles.add(new Option(role.title, role.id));
   roles.value = data.active_role?.id ?? (singleRole ? data.roles[0].id : "");
   roles.disabled = singleRole;
+  if (workspaceBusy) { workspaceActionStates.set(roles, singleRole); lockActionControl(roles); }
   metrics.replaceChildren();
   nav.replaceChildren();
   cards.replaceChildren();
@@ -173,6 +198,7 @@ function render(data) {
       addTool("Batch sections", "Manage program and semester sections", () => academicStructurePanel(role));
       addTool("Admission course plans", "Choose courses for new Student enrollment", admissionCoursePlans);
     }
+    if (["management", "academic_coordinator"].includes(role)) addTool("Academic calendar", "Author dates and review publication", () => academicCalendarPanel(role));
     if (["admissions", "management", "finance"].includes(role)) {
       addTool("Admissions", "Applications, offers, and enrollment", () => admissionsPanel(role));
     }
@@ -244,7 +270,8 @@ async function selectRole(id) {
   } catch (error) {
     if (error.status !== 412) throw error;
     message.textContent = error.message;
-    nav.querySelector('[data-tool="Authenticator"]')?.click();
+    const selectedAccess = access;
+    setTimeout(() => { if (access === selectedAccess) nav.querySelector('[data-tool="Authenticator"]')?.click(); }, 0);
     return;
   }
   for (const [label, value] of Object.entries(data.metrics)) {
@@ -343,9 +370,10 @@ roles.addEventListener("change", async () => {
   roles.disabled = true;
   message.textContent = "";
   try {
-    await selectRole(id);
+    await runWorkspaceAction(() => selectRole(id));
   } catch (error) {
     message.textContent = error.message;
+    if (error.status === 401) return;
     try { render(await api("/workspace")); } catch { reset(); }
   } finally {
     roles.disabled = roles.options.length === 1;
@@ -375,20 +403,27 @@ function element(tag, value) {
   return node;
 }
 
-let workspaceBusy = false;
+function lockActionControl(control) {
+  if (workspaceBusy && workspaceActionStates && control.id !== "logout") {
+    if (!workspaceActionStates.has(control)) workspaceActionStates.set(control, control.disabled);
+    control.disabled = true;
+  }
+  return control;
+}
+
 async function runWorkspaceAction(action) {
   if (workspaceBusy) return;
   workspaceBusy = true;
-  // Keep slow saves and tool navigation from replacing each other's panels.
-  const controls = [...workspace.querySelectorAll("button:not(#logout), #roles")];
-  const states = controls.map(control => control.disabled);
-  controls.forEach(control => { control.disabled = true; });
+  workspaceActionStates = new Map();
+  workspace.querySelectorAll("button:not(#logout), input, select, textarea").forEach(lockActionControl);
   workspace.setAttribute("aria-busy", "true");
   try { return await action(); }
   finally {
-    controls.forEach((control, index) => { if (control.isConnected) control.disabled = states[index]; });
-    workspace.removeAttribute("aria-busy");
+    const states = workspaceActionStates;
+    workspaceActionStates = undefined;
     workspaceBusy = false;
+    for (const [control, disabled] of states) if (control.isConnected) control.disabled = disabled;
+    workspace.removeAttribute("aria-busy");
   }
 }
 
@@ -402,7 +437,7 @@ function button(label, callback) {
     catch (error) { message.textContent = error.message; }
     finally { control.disabled = false; }
   });
-  return control;
+  return lockActionControl(control);
 }
 
 function field(label, name, type = "text") {
@@ -413,12 +448,13 @@ function field(label, name, type = "text") {
   input.name = name;
   input.required = true;
   wrapper.append(input);
+  lockActionControl(input);
   return wrapper;
 }
 
 function form(label, fields, submit) {
   const box = element("form");
-  const save = element("button", label);
+  const save = lockActionControl(element("button", label));
   box.append(...fields, save);
   box.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -699,6 +735,7 @@ function choices(label, name, options, selected = null) {
   for (const [value, caption] of options) input.add(new Option(caption, value));
   if (selected !== null) input.value = selected;
   wrapper.append(input);
+  lockActionControl(input);
   return wrapper;
 }
 
@@ -2914,4 +2951,55 @@ async function feeEmailPanel(role) {
     delivery.reference + " · " + delivery.queued_on + " · " +
     (delivery.delivered_at ? "Sent" : delivery.attempts >= 5 ? "Delivery attempts exhausted" : "Queued") +
     " · " + delivery.attempts + " attempts"));
+}
+
+async function academicCalendarPanel(role, year = null) {
+  const requestedYear = year;
+  year = year ?? new Date().getFullYear();
+  const path = "/academic/calendar";
+  const data = await api(path + "?start=" + year + "-01-01&end=" + year + "-12-31");
+  if (requestedYear === null && data.current_year && data.current_year !== year) return academicCalendarPanel(role, data.current_year);
+  panel.replaceChildren(element("h3", "Academic calendar"), element("p", "Published dates appear for the selected Student audience after independent Management review."));
+  const yearField = fillField("Calendar year", "year", year, "number");
+  yearField.querySelector("input").min = 1901; yearField.querySelector("input").max = 9997;
+  panel.append(form("Show year", [yearField], async values => academicCalendarPanel(role, Number(values.year))));
+  if (data.may_author && (role === "management" || data.programs.length)) {
+    panel.append(button("Create calendar draft", () => academicCalendarEditor(role, data.programs, null, year)));
+  } else if (!data.programs.length && role === "academic_coordinator") panel.append(element("p", "Management must map a program to your assigned department before you can author its dates."));
+  if (!data.events.length) panel.append(element("p", "No calendar records in this year."));
+  for (const entry of data.events) {
+    const card = element("article");
+    const scope = entry.program_id ? (data.programs.find(p => p.program_id === entry.program_id)?.program || "Program") + (entry.semester ? " · Semester " + entry.semester : " · All semesters") : "Institution-wide";
+    card.append(element("h4", entry.title), element("p", entry.kind + " · " + entry.starts_on + " to " + entry.ends_on), element("p", scope + " · " + labelFor(entry.status)), element("p", entry.details));
+    if (entry.last_reason) card.append(element("p", "Last action: " + entry.last_reason));
+    if (entry.may_edit) card.append(button("Edit draft", () => academicCalendarEditor(role, data.programs, entry, year)));
+    const options = entry.may_review ? [["publish", "Publish"], ["reject", "Return draft"]]
+      : entry.may_review_cancellation ? [["cancel", "Approve cancellation"], ["reject_cancellation", "Keep published"]]
+      : entry.may_submit ? [["submit", "Submit for review"]]
+      : entry.may_request_cancellation ? [["request_cancellation", "Request cancellation"]] : [];
+    if (options.length) card.append(form("Save calendar action", [choices("Action", "action", options), field("Reason", "reason", "textarea")], async values => {
+      await api(path + "/" + entry.id + "/actions", "POST", values);
+      await academicCalendarPanel(role, year);
+    }));
+    panel.append(card);
+  }
+}
+
+function academicCalendarEditor(role, programs, entry, year) {
+  const id = entry?.id || crypto.randomUUID();
+  const scopes = programs.map(p => [p.program_id, p.program]);
+  if (role === "management") scopes.unshift(["", "Institution-wide"]);
+  const term = fillField("Semester (blank means all)", "term", entry?.semester, "number", false);
+  term.querySelector("input").min = 1; term.querySelector("input").max = 32767;
+  panel.replaceChildren(element("h3", "Academic calendar draft"), button("Back to calendar", () => academicCalendarPanel(role, year)));
+  panel.append(form("Save calendar draft", [
+    choices("Type", "kind", [["academic", "Academic date"], ["holiday", "Holiday"]], entry?.kind || "academic"),
+    choices("Audience", "program", scopes, entry?.program_id || scopes[0]?.[0]), term,
+    fillField("Title", "title", entry?.title), fillField("Details", "details", entry?.details, "textarea", false),
+    fillField("Starts on", "starts_on", entry?.starts_on || year + "-01-01", "date"),
+    fillField("Ends on", "ends_on", entry?.ends_on || year + "-01-01", "date"),
+  ], async values => {
+    await api("/academic/calendar/" + id, "PUT", {...values, program: values.program || null, term: values.term ? Number(values.term) : null});
+    await academicCalendarPanel(role, Number(values.starts_on.slice(0, 4)));
+  }));
 }

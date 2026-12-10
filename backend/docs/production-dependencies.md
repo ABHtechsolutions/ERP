@@ -19,3 +19,5 @@ Local implementation and synthetic checks continue while these inputs remain una
 | Deployment | Approved host/domain, TLS certificate/termination, secret store, service identity, database access policy, backup destination/retention, monitoring/alerts and job owner | Mac localhost background services; disposable databases and restore tests | Target-environment HTTPS, monitoring, scheduler and backup/restore acceptance |
 
 Only the dedicated synthetic Supabase project is used for identified hosted acceptance. Original Mac PostgreSQL and GitHub main remain outside the implementation/deployment target.
+
+Academic calendar production approval: confirm the institutional author/reviewer roster, institution/program/semester audience rules, publication and cancellation authority, and retention. The local synthetic implementation enforces separate-person Management review and does not rewrite HR calendars or teaching/exam schedules. Browser/API/snapshot acceptance is verified; institution policy sign-off remains open.

@@ -44,3 +44,9 @@ it("primes existing dashboard reads once per request without sharing another Stu
   const other=studentReader("student-two",{...profile,id:"other"});await other.prefetchDashboard!();expect(fetcher).toHaveBeenCalledTimes(2);
  }finally{vi.useRealTimers();}
 });
+
+it('links calendar publication and cancellation notices to their scoped event',async()=>{
+ transport({'/me/notifications':[{id:'notice-1',kind:'calendar_published',record_id:'event-1'},{id:'notice-2',kind:'calendar_cancelled',record_id:'event-2'}]});
+ const notices=await studentReader('token',profile).list('notifications');
+ expect(notices.map(n=>n.link)).toEqual(['/academics/calendar?event=event-1','/academics/calendar?event=event-2']);
+});

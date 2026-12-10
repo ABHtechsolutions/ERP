@@ -840,14 +840,20 @@
       "pdf_pages": "20",
       "area": "Calendar",
       "requirement": "Academic holidays and events",
-      "screen": "/academics/timetable; /academics/calendar",
-      "endpoints": [],
-      "permission_scope": "Enrolled dated session",
-      "migration": "Existing schema; inspect workflow-specific migration before changing records",
-      "status": "NOT IMPLEMENTED",
-      "acceptance": "academic records integration tests; normal UI/API workflow, denial, persistence and retry acceptance must be recorded for this row",
-      "evidence": "No matching Student workflow established in current shared API; do not infer support from neighboring endpoints.",
-      "dependency": "",
+      "screen": "/academics/calendar; Staff Academic calendar",
+      "endpoints": [
+        "GET /api/v1/me/academic-calendar",
+        "GET /api/v1/me/academic-calendar/{event_id}",
+        "GET /api/v1/staff/academic/calendar",
+        "PUT /api/v1/staff/academic/calendar/{event_id}",
+        "POST /api/v1/staff/academic/calendar/{event_id}/actions"
+      ],
+      "permission_scope": "Published institution calendar; optional current program/semester audience; Coordinator department mapping; separate Management reviewer",
+      "migration": "0088_academic_calendar_events (applied only to the dedicated synthetic Supabase test project)",
+      "status": "VERIFIED",
+      "acceptance": "Creation \u2192 submit \u2192 independent Management publication \u2192 Student notification/event deep link \u2192 cancellation request leaves publication unchanged \u2192 separate cancellation approval \u2192 retained cancelled history; API denial, audience, retry and date tests; restore verification",
+      "evidence": "docs/evidence/calendar-2026-12-10/: eight normal UI checks, independent actors and five exact audit transitions directly verified in Supabase; one notification per eligible Student per outcome; 46 backend / 99 frontend tests; source snapshot restores all 123 table counts and all eight original tester logins plus cancelled calendar state.",
+      "dependency": "Production calendar author/reviewer policy requires institution approval; local synthetic policy is explicitly documented",
       "kind": "requirement"
     },
     {
@@ -2097,7 +2103,7 @@
       "migration": "Inspect implementation through 0080; no speculative new migration",
       "status": "PARTIAL",
       "acceptance": "Existing Staff integration suite plus per-workflow browser acceptance and cross-role/cross-institution denials",
-      "evidence": "39 baseline backend tests passed; older Working labels require criterion-level reconciliation",
+      "evidence": "39 baseline backend tests passed; older Working labels require criterion-level reconciliation; calendar-2026-12-10/staff-session.json verifies role-transition control locking and safe revoked-session recovery through the Staff UI. Full per-workflow role regression remains open.",
       "dependency": "Scoped role bindings proposed.",
       "kind": "requirement",
       "parent": "S02"
@@ -2117,7 +2123,7 @@
       "migration": "Inspect implementation through 0080; no speculative new migration",
       "status": "PARTIAL",
       "acceptance": "Existing Staff integration suite plus per-workflow browser acceptance and cross-role/cross-institution denials",
-      "evidence": "39 baseline backend tests passed; older Working labels require criterion-level reconciliation",
+      "evidence": "39 baseline backend tests passed; older Working labels require criterion-level reconciliation; calendar-2026-12-10/staff-session.json verifies role-transition control locking and safe revoked-session recovery through the Staff UI. Full per-workflow role regression remains open.",
       "dependency": "Scoped role bindings proposed.",
       "kind": "requirement",
       "parent": "S02"
@@ -7952,5 +7958,5 @@
     "atomic_requirements": 266,
     "groups": 36
   },
-  "latest_verified_checkpoint": "45 backend tests / 98 frontend tests; 34 concurrent browser checks; restored actual synthetic Supabase snapshot with 122 matching table counts and eight valid logins. Criteria not independently reconciled remain PARTIAL."
+  "latest_verified_checkpoint": "0088 academic dates/holidays; 46 backend and 99 frontend tests; all original four Student/Staff pairs and 13 roles rechecked; actual dedicated Supabase snapshot restored with 123 matching tables and calendar state. Remaining criteria remain open."
 }

@@ -1,0 +1,15 @@
+{
+  "status": "PASS",
+  "source": "dedicated synthetic Supabase project",
+  "source_migration": "0088_academic_calendar_events",
+  "read_only_repeatable_snapshot": true,
+  "restored_tables": 123,
+  "all_table_counts_match": true,
+  "restored_Student_logins": 4,
+  "restored_Staff_logins": 4,
+  "restored_role_sets_match": true,
+  "restored_calendar_state": "cancelled",
+  "vendor_storage_metadata_statements_removed": 912,
+  "original_Mac_database": "Not accessed",
+  "restore_database": "fresh socket-only hosted_restore_test"
+}

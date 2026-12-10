@@ -50,7 +50,7 @@ Original login and logout; dashboard and Academics navigation; courses and lesso
 
 | Area | Exact limitation |
 |---|---|
-| Academic calendar | Shared backend does not expose academic dates/holidays; class timetable is available. |
+| Academic calendar | Connected to shared academic dates/holidays with program/semester scope, independent publication/cancellation, retained history and notification deep links (0088). |
 | Student registration | Original elective selection and course-change requests lack matching shared Student endpoints. |
 | Discussions | Original discussion-board screens lack a shared Student discussion endpoint. Assigned chat is connected. |
 | Events/clubs | Original events, clubs, memberships and participation certificates lack matching shared workflows. |
@@ -82,7 +82,7 @@ Unsupported screens show explicit capability messages. The complete portal must 
 
 ## Additional original UI connections (2026-12-10)
 
-Assignment detail now uses existing UI components for comments, saved drafts, assignment-specific PDF/DOCX/ZIP policies, resubmission history and protected stored-file downloads. Published course offering IDs prevent ambiguous cross-term code matching. Grades are displayed only in the Graded state. Fee reminders have a Student opt-in/withdrawal control, separate from institution enablement. Timetables now expose dated institution-timezone day/week/calendar-month views, class details and protected ICS/CSV export; academic holidays remain a separate unimplemented requirement. No CSS or design system was replaced.
+Assignment detail now uses existing UI components for comments, saved drafts, assignment-specific PDF/DOCX/ZIP policies, resubmission history and protected stored-file downloads. Published course offering IDs prevent ambiguous cross-term code matching. Grades are displayed only in the Graded state. Fee reminders have a Student opt-in/withdrawal control, separate from institution enablement. Timetables now expose dated institution-timezone day/week/calendar-month views, class details and protected ICS/CSV export; academic holidays are now covered by the separately verified 0088 increment. No CSS or design system was replaced.
 
 A Staff UI cache bug was corrected with file-digest asset URLs. Staff saves and navigation cannot overlap and overwrite another panel; role scope is still independently enforced by the backend.
 

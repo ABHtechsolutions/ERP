@@ -1,0 +1,9 @@
+{
+  "status": "PASS",
+  "project_ref": "alqrcludmrgflocqwnzm",
+  "migration_head": "0088_academic_calendar_events",
+  "ui_saved_profiles": 4,
+  "persisted_professor_grades": 4,
+  "transaction": "read-only",
+  "browser_runid": 1796897154536
+}

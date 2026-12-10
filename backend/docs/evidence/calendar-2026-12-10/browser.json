@@ -1,0 +1,40 @@
+{
+  "status": "PASS",
+  "event": "bc1d708b-5b63-4862-ac4f-a24d2492a834",
+  "title": "Synthetic academic holiday QA 1796894967456",
+  "test_harness_note": "Resumed the same pending draft after correcting the expected disabled single-role selector",
+  "checks": [
+    {
+      "check": "Management saves scoped calendar draft through normal Staff UI",
+      "status": "PASS"
+    },
+    {
+      "check": "Author submits calendar draft and cannot approve their own publication",
+      "status": "PASS"
+    },
+    {
+      "check": "Student calendar excludes unapproved dates",
+      "status": "PASS"
+    },
+    {
+      "check": "Different Management account approves calendar publication",
+      "status": "PASS"
+    },
+    {
+      "check": "Approved holiday appears in original Student calendar after fresh read",
+      "status": "PASS"
+    },
+    {
+      "check": "Student notification opens its authorized event and correct year",
+      "status": "PASS"
+    },
+    {
+      "check": "Cancellation request leaves published Student calendar unchanged until review",
+      "status": "PASS"
+    },
+    {
+      "check": "Approved cancellation and event history persist after Student refresh",
+      "status": "PASS"
+    }
+  ]
+}

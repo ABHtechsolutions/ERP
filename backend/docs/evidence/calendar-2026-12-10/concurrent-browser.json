@@ -1,0 +1,142 @@
+{
+  "runid": 1796897154536,
+  "results": [
+    {
+      "check": "CSE003 original Student UI login",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE002 original Student UI login",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE004 original Student UI login",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE001 original Student UI login",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE003 profile write survives full reload",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE002 profile write survives full reload",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE004 profile write survives full reload",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE001 profile write survives full reload",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE003 Professor grade and feedback visible",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE002 Professor grade and feedback visible",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE004 Professor grade and feedback visible",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-03 Staff UI login",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-04 invalid password rejected",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE001 Professor grade and feedback visible",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-02 Staff UI login",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-03 active role Finance",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-04 Staff UI login",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-02 active role Head of Department",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-01 Staff UI login",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-03 active role Hostel and Transport",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-04 active role Academic Coordination",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-02 active role Mentor",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-01 active role Assistant Professor",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-03 active role Human Resources",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-04 active role Admissions",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-02 active role Support",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-01 active role Professor",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-04 active role Exam Cell",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-04 active role Management",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-04 active role User Administration",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE003 persistence after backend restart",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE001 persistence after backend restart",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE002 persistence after backend restart",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE004 persistence after backend restart",
+      "status": "PASS"
+    }
+  ],
+  "status": "PASS"
+}

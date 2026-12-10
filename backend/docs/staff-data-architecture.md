@@ -121,3 +121,11 @@ Import review must preserve the current bounded three-connection Supabase pool, 
 ### Student dashboard read batching
 
 Four-user browser acceptance exposed a 15-second read timeout during the original dashboard's many parallel calls. Add a read-only `/me/ui-bootstrap` projection which authenticates once and calls the existing tenant-scoped services in one transaction. The frontend primes only its request-local Reader cache; no global response cache, new records or changed permissions. Keep the three-connection Supabase pool, use fixed bounded timetable ranges, and verify another institution's bootstrap is disjoint. Avoid loading chat message histories when the home page only needs contacts.
+
+### Next increment: academic dates and holidays (STU-038)
+
+The shared schema has dated teaching/exam sessions and HR leave calendars, but no authoritative Student academic dates/holidays. HR working-day exclusions must not be presented as Student holidays. Add one institution-scoped `academic_calendar_events` record with optional existing program/semester scope; reuse existing Student identities, program/department mappings, active Staff bindings, Student notifications and Staff audit events.
+
+Coordinator authoring requires an assigned department and an explicitly mapped program. Management may author institution-wide entries. Draft → pending → publication requires Management review by someone other than the last editor. Publication freezes event content. Cancellation remains visible to Students only after a separate cancellation review; reject/return actions preserve the original published entry. Every mutation is transaction-locked, retry safe and audited. Student reads and notifications match institution, program and semester and exclude unpublished entries. Existing teaching and exam schedules remain their original records.
+
+Normal UI: Staff Academic calendar draft/review controls and the original Student `/academics/calendar` components. Acceptance must include foreign/unassigned/Student write denial, independent review, repeat submissions, program/semester audience isolation, cancellation review, notifications, date validation, refresh and audit evidence. Run isolated migrations/tests before changing the dedicated Supabase test project. This design is a local development increment, not an approved production calendar policy.

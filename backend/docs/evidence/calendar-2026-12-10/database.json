@@ -1,0 +1,17 @@
+{
+  "status": "PASS",
+  "event": "bc1d708b-5b63-4862-ac4f-a24d2492a834",
+  "source_migration": "0088_academic_calendar_events",
+  "independent_publication": true,
+  "independent_cancellation": true,
+  "audit_actions": [
+    "save",
+    "submit",
+    "publish",
+    "request_cancellation",
+    "cancel"
+  ],
+  "recipient_count": 5,
+  "one_notification_per_recipient_per_outcome": true,
+  "transaction": "read-only"
+}

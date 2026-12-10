@@ -1,0 +1,11 @@
+{
+  "Student": {
+    "PARTIAL": 57,
+    "NOT IMPLEMENTED": 12,
+    "VERIFIED": 17
+  },
+  "Staff": {
+    "PARTIAL": 178,
+    "VERIFIED": 2
+  }
+}

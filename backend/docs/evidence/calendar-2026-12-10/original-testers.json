@@ -1,0 +1,115 @@
+{
+  "run": "1796895731",
+  "status": "PASS",
+  "method": "live HTTP API authentication and writes, UI entry-point HTTP checks, read-only hosted SQL verification",
+  "results": [
+    {
+      "check": "CSE001 Student login",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE001 save and fresh API read",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-01 Staff login",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-01 role assistant_professor",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-01 role professor",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE002 Student login",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE002 save and fresh API read",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-02 Staff login",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-02 role hod",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-02 role mentor",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-02 role support",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE003 Student login",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE003 save and fresh API read",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-03 Staff login",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-03 role finance",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-03 role hostel_transport",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-03 role hr",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE004 Student login",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE004 save and fresh API read",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-04 Staff login",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-04 role academic_coordinator",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-04 role admissions",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-04 role exam_cell",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-04 role management",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-04 role user_admin",
+      "status": "PASS"
+    },
+    {
+      "check": "Direct read-only Supabase verification of all four saves",
+      "status": "PASS"
+    },
+    {
+      "check": "Both UI entry points and backend health reachable",
+      "status": "PASS"
+    }
+  ]
+}

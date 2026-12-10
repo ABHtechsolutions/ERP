@@ -1,0 +1,15 @@
+{
+  "backend_tests": 46,
+  "frontend_tests": 99,
+  "migration_head": "0088_academic_calendar_events",
+  "production_build": "PASS",
+  "targeted_lint": "PASS",
+  "upgrade_existing_tables_preserved": 115,
+  "fresh_restore_includes_calendar_records": true,
+  "original_Mac_database": "Not accessed or modified",
+  "GitHub_main": "Not modified",
+  "staff_session_browser_checks": 3,
+  "staff_session_browser_status": "PASS",
+  "concurrent_browser_checks": 34,
+  "concurrent_browser_status": "PASS"
+}

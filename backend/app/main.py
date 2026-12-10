@@ -2,7 +2,7 @@ import csv
 import json
 import os
 from contextlib import asynccontextmanager
-from datetime import UTC, date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from io import StringIO
 from pathlib import Path
@@ -22,7 +22,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.core.database import make_engine, set_identity
 from app.core.pdf import text_pdf
-from app.modules import staff_action_policy, staff_oidc, staff_reporting, student_campus
+from app.modules import academic_calendar, staff_action_policy, staff_oidc, staff_reporting, student_campus
 from app.modules import academic_records, account_setup, admissions, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, management_analytics, notifications, quizzes, staff, staff_accounts, staff_exams, staff_finance, staff_marks, staff_mfa, staff_operations, staff_teaching, staff_workflows, student_documents, student_services, students, support
 
 bearer = HTTPBearer(auto_error=False)
@@ -1319,6 +1319,63 @@ def create_app(
         with engine.begin() as connection:
             authenticated(connection, credentials)
             return staff_operations.rows(connection, "SELECT * FROM portal.student_logistics()")
+
+    @app.get("/api/v1/me/academic-calendar")
+    def student_academic_calendar(start: date, end: date, credentials: Bearer, response: Response):
+        academic_calendar.window(start, end)
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return {"timezone": academic_records.institution_zone(connection).key,
+                    "events": staff_operations.rows(connection, "SELECT * FROM portal.calendar_student_events(:start,:end)", {"start": start, "end": end})}
+
+    @app.get("/api/v1/me/academic-calendar/{event_id}")
+    def student_calendar_event(event_id: UUID, credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            records = staff_operations.rows(connection, "SELECT * FROM portal.calendar_student_events(DATE '1901-01-01',DATE '9997-12-31',:target)", {"target": event_id})
+            if not records:
+                raise HTTPException(404, "Calendar update unavailable")
+            return records[0]
+
+    @app.get("/api/v1/staff/academic/calendar")
+    def staff_academic_calendar(start: date, end: date, credentials: Bearer, response: Response):
+        academic_calendar.window(start, end)
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            role = active_staff(connection, credentials, ("management", "academic_coordinator"))
+            actor = connection.scalar(text("SELECT user_id FROM portal.staff_actor()"))
+            allowed = bool(connection.scalar(text("SELECT portal.staff_action_allowed(:capability)"),
+                           {"capability": "approval_decisions" if role.code == "management" else "academic_coordination"}))
+            events = staff_operations.rows(connection, "SELECT * FROM portal.calendar_staff_events(:start,:end)", {"start": start, "end": end})
+            for event in events:
+                event["may_edit"] = allowed and event["status"] in ("draft", "rejected")
+                event["may_submit"] = allowed and event["status"] == "draft" and event["last_editor"] == actor
+                event["may_review"] = allowed and role.code == "management" and event["status"] == "pending" and event["last_editor"] != actor
+                event["may_request_cancellation"] = allowed and event["status"] == "published"
+                event["may_review_cancellation"] = allowed and role.code == "management" and event["status"] == "cancel_pending" and event["cancel_requester"] != actor
+            zone = academic_records.institution_zone(connection)
+            return {"events": events, "may_author": allowed, "timezone": zone.key,
+                    "current_year": datetime.now(zone).year, "programs": staff_operations.rows(connection, "SELECT * FROM portal.academic_program_structure()")}
+
+
+    @app.put("/api/v1/staff/academic/calendar/{event_id}", status_code=204)
+    def save_academic_calendar(event_id: UUID, body: academic_calendar.Event, credentials: Bearer):
+        with engine.begin() as connection:
+            role = active_staff(connection, credentials, ("management", "academic_coordinator"))
+            require_staff_action(connection, "approval_decisions" if role.code == "management" else "academic_coordination")
+            staff_operations.run(connection, """SELECT portal.save_calendar_event(
+              :target,:program,:term,:kind,:title,:details,:starts_on,:ends_on)""", {"target": event_id, **body.model_dump()})
+
+    @app.post("/api/v1/staff/academic/calendar/{event_id}/actions", status_code=204)
+    def academic_calendar_action(event_id: UUID, body: academic_calendar.Action, credentials: Bearer):
+        with engine.begin() as connection:
+            review = body.action in ("publish", "reject", "cancel", "reject_cancellation")
+            role = active_staff(connection, credentials, ("management",) if review else ("management", "academic_coordinator"))
+            require_staff_action(connection, "approval_decisions" if role.code == "management" else "academic_coordination")
+            staff_operations.run(connection, "SELECT portal.act_calendar_event(:target,:operation,:note)",
+                                 {"target": event_id, "operation": body.action, "note": body.reason})
 
     @app.get("/api/v1/staff/academic/structure")
     def academic_structure(credentials: Bearer, response: Response):
