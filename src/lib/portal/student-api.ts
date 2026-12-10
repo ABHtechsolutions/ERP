@@ -1,11 +1,11 @@
 import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
-import { portalJson } from "./client.ts";
+import { studentRequest } from "./student-request.ts";
 import { studentToken } from "./session.ts";
 export const studentApi=cache(async <T>(path:string):Promise<T>=>{
   const token=await studentToken();if(!token)redirect("/login");
-  return portalJson<T>(path,token);
+  return studentRequest<T>(path,token);
 });
 export type PublishedResult={id:string;semester:string;version:number;gpa_scale:number;sgpa:number|null;cgpa:number|null;published_at:string;promotion_status:string|null;courses?:Array<{offering_id:string;course_code:string;course_title:string;internal_marks:number|null;external_marks:number|null;total_marks:number|null;grade:string|null}>};
 

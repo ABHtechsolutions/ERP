@@ -2,7 +2,7 @@ import "server-only";
 import type { Reader } from "../data/types.ts";
 import type { Row, TableName } from "../schema.ts";
 import { addDays, dayKey, weekdayOf } from "../domain/dates.ts";
-import { portalJson } from "./client.ts";
+import { studentRequest } from "./student-request.ts";
 
 export type Profile={id:string;institution:string;name:string;roll_number:string;program:string;semester:number;email:string|null;mobile:string|null;address:string|null;emergency_contact:string|null;email_notifications:boolean;sms_notifications:boolean};
 // Unrecorded metadata is explicitly displayed as such. It is never copied from sample fixtures.
@@ -20,7 +20,7 @@ type RecordValue=Record<string,any>;
 export function studentReader(token:string,p:Profile):Reader {
   const fetched=new Map<string,Promise<any>>(); // eslint-disable-line @typescript-eslint/no-explicit-any
   const get=<T=RecordValue[]>(path:string):Promise<T>=>{
-    if(!fetched.has(path))fetched.set(path,portalJson<T>(path,token));
+    if(!fetched.has(path))fetched.set(path,studentRequest<T>(path,token));
     return fetched.get(path)!;
   };
   const mine={student_id:p.id};
