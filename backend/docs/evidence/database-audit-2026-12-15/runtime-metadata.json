@@ -1,0 +1,57 @@
+{
+  "version_tables": [
+    {
+      "schema": "public",
+      "relname": "alembic_version",
+      "readable": false
+    }
+  ],
+  "schema_tables": 123,
+  "rls_off_tables": [
+    {
+      "relname": "academic_years",
+      "anon_select": false,
+      "authenticated_select": false
+    },
+    {
+      "relname": "departments",
+      "anon_select": false,
+      "authenticated_select": false
+    },
+    {
+      "relname": "institutions",
+      "anon_select": false,
+      "authenticated_select": false
+    },
+    {
+      "relname": "login_failures",
+      "anon_select": false,
+      "authenticated_select": false
+    },
+    {
+      "relname": "memberships",
+      "anon_select": false,
+      "authenticated_select": false
+    },
+    {
+      "relname": "sessions",
+      "anon_select": false,
+      "authenticated_select": false
+    },
+    {
+      "relname": "student_logins",
+      "anon_select": false,
+      "authenticated_select": false
+    },
+    {
+      "relname": "used_refresh_tokens",
+      "anon_select": false,
+      "authenticated_select": false
+    },
+    {
+      "relname": "users",
+      "anon_select": false,
+      "authenticated_select": false
+    }
+  ]
+}

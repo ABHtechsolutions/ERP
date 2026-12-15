@@ -6,6 +6,53 @@ Run `scripts/start_demo.sh` and open [the localhost Student Portal](http://local
 
 See the [requirements matrix](docs/Requirements_Traceability_Matrix.csv), [PDF coverage checklist](docs/PDF_Coverage_Checklist.md), and [architecture, API and deployment handover](docs/Architecture_and_Handover.md).
 
+## Shared test database and isolated integration tests
+
+For the existing hosted testing project, use `npm run portal:shared` from the
+repository root with the privately supplied runtime file. Do not run the legacy
+local demo setup below against the shared database or original Mac database.
+
+For integration tests on Mac/Linux, install the declared backend test dependencies
+and native PostgreSQL server/client tools (`initdb`, `pg_ctl`, `psql`, `createdb`,
+`pg_dump`, `pg_restore`). The test runner discovers common Postgres.app/Homebrew
+locations and creates its own private socket-only PostgreSQL cluster:
+
+```sh
+# From the repository root; uses backend/.venv when present.
+npm run test:backend
+```
+
+Set `PYTHON` to another installed project virtual-environment interpreter if
+needed. The runner creates `student_portal_test` as its isolated cluster admin,
+uses separate restricted `portal_owner`/`portal_app` roles, configures test URLs,
+verifies a populated 0080-to-head upgrade, runs the suite, restores the dump into
+a second disposable database and stops only its own cluster. It never connects
+to an existing local database. Do not grant CREATEDB or SUPERUSER to application
+roles to make tests pass. `pythonpath = ["."]` allows direct pytest imports from
+`backend`; integration execution still needs the disposable database environment.
+
+### Read-only migration version check
+
+Use a private configuration file with an authorized metadata-reading connection:
+
+```sh
+# From backend; this command performs no migration or writes.
+.venv/bin/python -m scripts.check_migration_head --env-file /private/path/owner.env --url-key PORTAL_MIGRATION_DATABASE_URL
+```
+
+The restricted shared runtime role may lack permission to read Alembic metadata.
+Do not widen its grants just to run the checker. Our migrations are explicit SQL,
+without an ORM `target_metadata`; even at the correct head `alembic check` fails
+because autogeneration metadata is absent. Use the read-only head comparison and
+the populated migration/integration/restore checks, not a fake empty metadata
+configuration that would hide schema drift.
+
+Before upgrading any existing development database: verify its identity, make a
+private pg_dump with a compatible client, restore and validate a separate copy,
+then upgrade that approved copy with the private owner connection. Retain the
+original. 0088 is forward-only; never attempt to downgrade away its history.
+The original Mac database must remain untouched.
+
 ## Start locally
 
 Requires Python 3.12 or newer and a native PostgreSQL server with `psql`. On macOS, start your local server in Postgres.app. The examples use port 5432. If your server uses a different port, use it in the commands and in both database URLs.

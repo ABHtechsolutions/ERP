@@ -17,7 +17,8 @@
     "db:seed": "node --env-file-if-exists=.env.local scripts/seed-supabase.ts",
     "staff": "node --env-file-if-exists=.env.local scripts/staff.ts",
     "smoke": "node scripts/smoke.ts",
-    "portal:shared": "node scripts/run-shared-portals.mjs"
+    "portal:shared": "node scripts/run-shared-portals.mjs",
+    "test:backend": "bash backend/scripts/test_synthetic_release.sh"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.12",

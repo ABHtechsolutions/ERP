@@ -2,18 +2,25 @@
 # Disposable local PostgreSQL checks. Does not use any existing database URL.
 set -euo pipefail
 umask 077
+# Native Postgres.app/Homebrew installations are often absent from IDE PATH.
+if ! command -v initdb >/dev/null; then
+  for task_pg_bin in /Applications/Postgres.app/Contents/Versions/latest/bin /opt/homebrew/opt/postgresql@*/bin /usr/local/opt/postgresql@*/bin; do
+    if test -x "$task_pg_bin/initdb"; then export PATH="$task_pg_bin:$PATH"; break; fi
+  done
+fi
 for program in initdb pg_ctl psql createdb pg_dump pg_restore; do
   command -v "$program" >/dev/null || { echo "Install native PostgreSQL tools: missing $program"; exit 1; }
 done
-python_bin=${PYTHON:-python3}
 backend=$(cd "$(dirname "$0")/.." && pwd)
+python_bin=${PYTHON:-"$backend/.venv/bin/python"}
+if ! test -x "$python_bin" && ! command -v "$python_bin" >/dev/null; then python_bin=python3; fi
 qa=$(mktemp -d "${TMPDIR:-/tmp}/abh-synthetic-release.XXXXXXXX")
 cleanup() { pg_ctl -D "$qa/data" -m immediate -w stop >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 initdb -D "$qa/data" --auth=trust --no-instructions >"$qa/init.log" 2>&1
 # No TCP listener; the private socket directory is accessible only to this OS user.
 pg_ctl -D "$qa/data" -l "$qa/postgres.log" -o "-c listen_addresses= -k $qa -p 55449" -w start >/dev/null
-psql -X -h "$qa" -p 55449 -d postgres -v ON_ERROR_STOP=1 -q -c 'CREATE ROLE portal_owner LOGIN; CREATE ROLE portal_app LOGIN;'
+psql -X -h "$qa" -p 55449 -d postgres -v ON_ERROR_STOP=1 -q -c 'CREATE ROLE portal_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; CREATE ROLE portal_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;'
 createdb -h "$qa" -p 55449 -O portal_owner student_portal_test
 cd "$backend"
 export PYTHONPATH="$backend${PYTHONPATH:+:$PYTHONPATH}" PYTHONDONTWRITEBYTECODE=1
@@ -55,6 +62,7 @@ print(f"Upgrade verified: {len(records)} existing tables preserved from 0080 to 
 engine.dispose()
 PYUPGRADE
 "$python_bin" -m alembic current
+"$python_bin" -m scripts.check_migration_head --test-environment
 "$python_bin" -m pytest -q -p no:cacheprovider "$@"
 pg_dump -h "$qa" -p 55449 -Fc -d student_portal_test -f "$qa/synthetic.dump"
 createdb -h "$qa" -p 55449 -O portal_owner student_portal_restore

@@ -30,3 +30,4 @@ app = ["demo/*.html", "demo/assets/*.css", "demo/assets/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]

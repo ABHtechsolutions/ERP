@@ -1,4 +1,14 @@
-# Supabase testing checkpoint — 10 December 2026
+# Supabase testing status
+
+## Current audit — 15 December 2026
+
+The old 0080 wording below is a historical checkpoint, not the current migration report. The 0088 calendar delivery and hosted restore were verified on 10 December; see `evidence/calendar-2026-12-10`. On 15 December, a read-only connection to the designated Supabase test project found 123 portal tables, including academic sections, fee-email deliveries and academic-calendar events. A characteristic deployed function or table from **each of 0081–0088** was confirmed in the catalog; this does not substitute for reading the protected version record. The restricted application role cannot SELECT `public.alembic_version`, so its exact recorded revision is **NOT VERIFIED in this audit**; an authorized private owner/admin configuration is required for that read. Do not rerun migrations merely because of this stale document.
+
+All nine identity/authentication tables without RLS deny SELECT to both Supabase `anon` and `authenticated` roles in this audit. They remain inside the trusted FastAPI boundary. This is not permission to expose runtime DB credentials or JWT secrets to browsers.
+
+Local original `student_portal` databases are outside this audit and were not accessed or migrated. A forwarded report that another laptop is at 0080 must be verified on that laptop, backed up and restore-checked before upgrading an explicitly approved development copy.
+
+## Historical initial checkpoint — 10 December 2026
 
 ## Verified hosted database
 
@@ -6,7 +16,7 @@
 - Project reference: alqrcludmrgflocqwnzm.
 - Project API origin: https://alqrcludmrgflocqwnzm.supabase.co.
 - PostgreSQL session pooler verified with separate portal_owner and portal_app logins. Both roles are NOSUPERUSER and NOBYPASSRLS; portal_app cannot create roles or databases.
-- Existing Alembic migrations applied through 0080_hod_department_workflows.
+- At this initial historical checkpoint, migrations had reached 0080_hod_department_workflows; this was superseded by the later 0088 evidence.
 - Supabase's pgcrypto extension remains in extensions. Compatibility public.pgp_sym_encrypt(text,text) and public.pgp_sym_decrypt(bytea,text) functions delegate to it with invoker permissions and execute permission restricted to portal_owner. These were provisioned as deployment prerequisites; do not relocate Supabase's extension.
 - The public schema was backed up before provisioning. A post-test portal archive was restored into a disposable stock PostgreSQL cluster: four Students, four Staff profiles and four acceptance submissions were recovered. The original archive is preserved; only Supabase-specific pg_attver column metadata (847 statements) was omitted from the disposable restore SQL. This is a stock-PostgreSQL portability check, not a hosted failover test.
 
