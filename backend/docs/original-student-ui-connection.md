@@ -87,3 +87,7 @@ Assignment detail now uses existing UI components for comments, saved drafts, as
 A Staff UI cache bug was corrected with file-digest asset URLs. Staff saves and navigation cannot overlap and overwrite another panel; role scope is still independently enforced by the backend.
 
 Bank-transfer PDF proofs now go through the existing shared ledger with stable retry IDs. Finance verification remains required before changing balances; the original Student UI exposes the settled receipt and fee-structure PDF. See the completion evidence directory for the cross-portal browser and direct database checks.
+
+## Concurrent login reliability (2026-12-15)
+
+The shared layout and home page now await one request-local bootstrap before parallel navigation reads. Notifications are bundled through their existing scoped inbox service. This removes the request burst that caused CSE004's dashboard to time out during a four-user browser test. The same test then passed 19 checks for all eight updated tester logins, 13 roles per Staff account, and persisted assignment marks/feedback. Full validation: 46 backend tests, 101 frontend tests, build, lint, populated upgrade and fresh restore. See `evidence/login-reliability-2026-12-15`; no credentials or new production readiness claim are included.

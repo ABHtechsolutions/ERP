@@ -23,6 +23,7 @@ export function studentReader(token:string,p:Profile):Reader {
     if(!fetched.has(path))fetched.set(path,studentRequest<T>(path,token));
     return fetched.get(path)!;
   };
+  let bootstrap:Promise<Record<string,unknown>>|undefined;
   const mine={student_id:p.id};
   async function read(table:TableName):Promise<RecordValue[]> {
     if(unconnectedTables.has(table))throw new UnconnectedScreenError(table);
@@ -93,10 +94,13 @@ export function studentReader(token:string,p:Profile):Reader {
       default:throw new UnconnectedScreenError(table);
     }
   }
-  return {async prefetchDashboard(){
-    const data=await studentRequest<Record<string,unknown>>(`/me/ui-bootstrap?anchor=${dayKey()}`,token,{signal:AbortSignal.timeout(45000)});
-    for(const [path,value] of Object.entries(data))fetched.set(path,Promise.resolve(value));
-    return data;
+  return {prefetchDashboard(){
+    // The layout and home page render concurrently. Share one scoped projection
+    // and finish priming it before either starts individual navigation reads.
+    return bootstrap??=studentRequest<Record<string,unknown>>(`/me/ui-bootstrap?anchor=${dayKey()}`,token,{signal:AbortSignal.timeout(45000)}).then(data=>{
+      for(const [path,value] of Object.entries(data))fetched.set(path,Promise.resolve(value));
+      return data;
+    });
   },async list<K extends TableName>(table:K,where?:Partial<Row<K>>):Promise<Row<K>[]> {
     const rows=await read(table);
     return rows.filter(row=>Object.entries(where??{}).every(([k,v])=>row[k]===v)) as Row<K>[];

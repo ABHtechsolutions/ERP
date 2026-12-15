@@ -1546,6 +1546,7 @@ def create_app(
             courses = learning.courses(connection)
             data = {
                 "/me/courses": courses,
+                "/me/notifications": notifications.inbox(connection, 25, 0),
                 "/me/assignments": assignments.list_assignments(connection),
                 "/me/attendance/history": academic_records.attendance_history(connection, 50, 0),
                 "/me/attendance": academic_records.attendance(connection),

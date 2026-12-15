@@ -50,3 +50,24 @@ it('links calendar publication and cancellation notices to their scoped event',a
  const notices=await studentReader('token',profile).list('notifications');
  expect(notices.map(n=>n.link)).toEqual(['/academics/calendar?event=event-1','/academics/calendar?event=event-2']);
 });
+
+
+it("shares one pending bootstrap between layout and home, including notification reads",async()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date("2026-12-15T12:00:00Z"));
+ const fetcher=transport({"/me/ui-bootstrap?anchor=2026-12-15":{"/me/courses":[{id:"own-course",code:"CSE101"}],"/me/notifications":[{id:"own-notice",kind:"assignment_published"}]}});
+ try{
+  const reader=studentReader("synthetic-student",profile);
+  const layout=reader.prefetchDashboard!(),home=reader.prefetchDashboard!();
+  expect(layout).toBe(home);await Promise.all([layout,home]);
+  const [courses,notices]=await Promise.all([reader.list("courses"),reader.list("notifications")]);
+  expect(courses[0].id).toBe("own-course");expect(notices[0].id).toBe("own-notice");expect(fetcher).toHaveBeenCalledTimes(1);
+ }finally{vi.useRealTimers();}
+});
+
+it("keeps a failed bootstrap visible and limits deduplication to one Reader request",async()=>{
+ const fetcher=transport({});const reader=studentReader("student-one",profile);
+ await expect(reader.prefetchDashboard!()).rejects.toMatchObject({status:503});
+ await expect(reader.prefetchDashboard!()).rejects.toMatchObject({status:503});expect(fetcher).toHaveBeenCalledTimes(1);
+ await expect(studentReader("student-two",{...profile,id:"other"}).prefetchDashboard!()).rejects.toMatchObject({status:503});
+ expect(fetcher).toHaveBeenCalledTimes(2);
+});

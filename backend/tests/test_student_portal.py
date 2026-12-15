@@ -953,6 +953,7 @@ def test_original_ui_bootstrap_reuses_scoped_services_without_cross_tenant_cache
             response = client.get(path, headers=headers).raise_for_status()
             assert response.headers["cache-control"] == "no-store"
             data = response.json()
+            assert "/me/notifications" in data  # The shared layout must not need an extra inbox request.
             # Every bundled projection must have exactly the same scoped contents as its normal API.
             for key, value in data.items():
                 assert value == client.get("/api/v1" + key, headers=headers).raise_for_status().json(), key

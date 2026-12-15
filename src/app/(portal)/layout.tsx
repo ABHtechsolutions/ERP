@@ -6,7 +6,9 @@ import { requireStudent } from "@/lib/auth";
 import { nextClass } from "@/lib/domain/academics";
 
 export default async function PortalLayout({ children }: { children: React.ReactNode }) {
-  const { student, institution } = await requireStudent();
+  const { student, institution, db } = await requireStudent();
+  // Avoid a navigation-request burst racing the home page on a bounded DB pool.
+  await db.prefetchDashboard?.();
   // The open sidebar is the default; the slim icon rail is a choice, kept in a cookie.
   const jar = await cookies();
   const collapsed = jar.get("sidebar")?.value === "collapsed";

@@ -1,0 +1,72 @@
+{
+  "status": "FAIL",
+  "checks": 15,
+  "results": [
+    {
+      "check": "CSE002 browser sign-in with numbered password",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE001 browser sign-in with numbered password",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE003 browser sign-in with numbered password",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE001 manual assignment remains in Graded",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-02 browser sign-in with numbered password",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-02 selector exposes all 13 roles",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-03 browser sign-in with numbered password",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-03 selector exposes all 13 roles",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE001 sees persisted 9/10 and exact Professor feedback",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-02 Professor review reads the saved CSE001 grade",
+      "status": "PASS"
+    },
+    {
+      "check": "CSE001 saved marks survive full refresh",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-03 Professor review reads the saved CSE001 grade",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-01 browser sign-in with numbered password",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-01 selector exposes all 13 roles",
+      "status": "PASS"
+    },
+    {
+      "check": "tester-staff-01 Professor review reads the saved CSE001 grade",
+      "status": "PASS"
+    }
+  ],
+  "record_changes": "None; authentication sessions only",
+  "failure": {
+    "account": "CSE004",
+    "phase": "dashboard after successful authentication",
+    "symptom": "Server error page; PortalApiError 503 from a timed-out read during concurrent layout/home loading"
+  }
+}
