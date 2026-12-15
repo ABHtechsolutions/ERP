@@ -14,6 +14,34 @@ Student-side web app built with Next.js, TypeScript and Tailwind CSS. It reads a
 npm install
 ```
 
+## Shared tester startup (recommended)
+
+After installing frontend and backend dependencies, save the privately supplied
+`backend-runtime.env` outside the checkout at
+`~/.config/abh-portal/shared-supabase/backend-runtime.env` (mode 0600 on Mac/Linux).
+Stop your old local portal processes, then run from the checkout root:
+
+```sh
+npm run portal:shared -- --check
+npm run portal:shared
+```
+
+This verifies the designated shared Supabase test database and institution before
+starting FastAPI and the existing UI. It overrides stale frontend mode, institution
+and backend settings for its child processes. It never seeds, migrates, starts a
+local database, or kills an occupied port. Keep the terminal open; Ctrl+C stops
+only the two processes it started. The institution is `abh-tester-pilot`.
+Use `--env-file /private/path/backend-runtime.env` if you saved the file elsewhere.
+Use `PORTAL_PYTHON` to select an installed Python 3.12+ environment when needed;
+otherwise the launcher first checks `backend/.venv` and then installed Python.
+Backend dependencies must be installed in that interpreter with `pip install -e ./backend`.
+For a production-style local run, build first with `npm run build`, then add
+`--production`. Custom local ports are available through `--backend-port` and
+`--frontend-port`; the launcher keeps both frontend URLs consistent automatically.
+If `DATA_SOURCE` is absent, ordinary app startup now defaults to FastAPI, never
+sample authentication. Explicit sample mode remains available for isolated demos.
+Private credentials and database keys must stay outside Git.
+
 ## Configure
 
 ```sh

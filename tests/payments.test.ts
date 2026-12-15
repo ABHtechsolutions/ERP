@@ -15,6 +15,7 @@ const reply = (body: object) => Promise.resolve(new Response(JSON.stringify(body
 let amount = 6000;
 
 beforeEach(() => {
+  vi.stubEnv("DATA_SOURCE", "sample");
   process.env.DATA_DIR = path.join(folder, "data");
   resetSample();
   vi.stubEnv("RAZORPAY_KEY_ID", "rzp_test_fake");

@@ -1,7 +1,7 @@
 /** Explicit modes prevent an unknown or hosted configuration from using sample data. */
 export type DataMode = "sample" | "supabase" | "shared" | "fastapi";
 export function dataMode(): DataMode {
-  const value = process.env.DATA_SOURCE ?? "sample";
+  const value = process.env.DATA_SOURCE ?? "fastapi";
   if (value !== "sample" && value !== "supabase" && value !== "shared" && value !== "fastapi") {
     throw new Error("DATA_SOURCE must be sample, supabase, shared or fastapi.");
   }

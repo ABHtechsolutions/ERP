@@ -13,3 +13,7 @@ it("rejects unrecognized configuration and preserves explicit development sample
 });
 
 it("blocks legacy writes in native FastAPI mode",()=>{vi.stubEnv("DATA_SOURCE","fastapi");expect(dataMode()).toBe("fastapi");expect(()=>assertLegacyDataAccess()).toThrow("FastAPI");});
+
+it("requires explicit opt-in for sample authentication when environment configuration is absent",()=>{
+ vi.stubEnv("DATA_SOURCE",undefined);expect(dataMode()).toBe("fastapi");expect(()=>assertLegacyDataAccess()).toThrow("FastAPI");
+});

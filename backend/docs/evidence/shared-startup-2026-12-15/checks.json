@@ -1,0 +1,18 @@
+{
+  "status": "PASS",
+  "frontend_tests": 102,
+  "backend_tests": 51,
+  "production_build": "PASS",
+  "targeted_lint": "PASS",
+  "shared_preflight": "PASS",
+  "occupied_port_refusal": "PASS",
+  "launcher_browser_checks": 19,
+  "launcher_cleanup": "PASS",
+  "migration_head": "0088_academic_calendar_events",
+  "upgrade_existing_tables_preserved": 115,
+  "fresh_restore": "PASS",
+  "manager_laptop": "NOT VERIFIED; must pull and run the new launcher",
+  "Windows": "NOT VERIFIED",
+  "original_Mac_database": "not accessed",
+  "database_keys": "not changed or committed"
+}
