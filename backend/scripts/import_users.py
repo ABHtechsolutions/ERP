@@ -136,6 +136,9 @@ def main() -> None:
     students = rows(args.students, {"roll_number", "full_name", "email", "program_code"}) if args.students else []
     staff = rows(args.staff, {"email", "full_name", "roles"}) if args.staff else []
     url = make_url(os.environ["PORTAL_MIGRATION_DATABASE_URL"])
+    if any(word in str(os.environ["PORTAL_MIGRATION_DATABASE_URL"]) for word in ("PROJECTREF", "PASSWORD", "HOST")):
+        raise SystemExit("The URL still contains the placeholder words PROJECTREF, PASSWORD or HOST. "
+                         "Replace them with your real Supabase project reference, owner password and pooler host.")
     login = url.username or ""
     on_supabase_pooler = (url.host or "").endswith(".pooler.supabase.com")
     if login != "portal_owner" and not (on_supabase_pooler and login.startswith("portal_owner.")):
