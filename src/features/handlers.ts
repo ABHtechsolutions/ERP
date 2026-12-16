@@ -58,6 +58,11 @@ export const formHandlers: Record<Exclude<FormKey, PublicForm>, Handler> = {
   async portalFeeProof(){throw new UserError("Use the shared backend for this action.");},
   async portalFeeConsent(){throw new UserError("Use the shared backend for this action.");},
   async portalTicketAction(){throw new UserError("Use the shared backend for this action.");},
+  async portalRegistration(){throw new UserError("Use the shared backend for this action.");},
+  async portalAlumniProfile(){throw new UserError("Use the shared backend for this action.");},
+  async portalAlumniPost(){throw new UserError("Use the shared backend for this action.");},
+  async portalScholarship(){throw new UserError("Use the shared backend for this action.");},
+  async portalMentorBooking(){throw new UserError("Use the shared backend for this action.");},
   async portalSurvey(){throw new UserError("Use the shared backend for this action.");},
   async portalPreferences(){throw new UserError("Use the shared backend for this action.");},
   async portalPassword(){throw new UserError("Use the shared backend for this action.");},
@@ -245,6 +250,7 @@ export const formHandlers: Record<Exclude<FormKey, PublicForm>, Handler> = {
 
 // ---------- One-click actions: (ctx, id) ----------
 export const actionHandlers = {
+  async cancelMentorBooking(){throw new UserError("Use the shared backend for this action.");},
   async readNotifications(ctx: Ctx) {
     for (const n of await ctx.db.list("notifications", { read_at: null })) await ctx.write.update("notifications", n.id, { read_at: now() });
     return done("All notifications marked as read.");

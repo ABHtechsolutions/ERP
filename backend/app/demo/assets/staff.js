@@ -198,11 +198,14 @@ function render(data) {
       addTool("Batch sections", "Manage program and semester sections", () => academicStructurePanel(role));
       addTool("Admission course plans", "Choose courses for new Student enrollment", admissionCoursePlans);
     }
+    if (["management","user_admin"].includes(role)) addTool("Alumni community", "Review alumni profiles and posts",alumniCommunityPanel);
+    if (["management","user_admin"].includes(role)) addTool("Events and clubs", "Publish activities and review participation", campusActivitiesPanel);
     if (["management", "academic_coordinator"].includes(role)) addTool("Academic calendar", "Author dates and review publication", () => academicCalendarPanel(role));
     if (["admissions", "management", "finance"].includes(role)) {
       addTool("Admissions", "Applications, offers, and enrollment", () => admissionsPanel(role));
     }
     if (role === "mentor") {
+      addTool("Mentor appointments","Publish availability and view assigned bookings",mentorAppointmentsPanel);
       addTool("Mentee progress", "Review assigned mentees by semester and export CSV", () => staffReport("mentee-progress"));
       addTool("Mentees", "View assigned students and follow-ups", menteesPanel);
       const riskCard = addTool("Risk alerts", "Review attendance and overdue work", mentorRiskPanel);
@@ -227,6 +230,7 @@ function render(data) {
       addTool("Curriculum", "Author and review course content", () => curriculumPanel(role));
     }
     if (["hod","academic_coordinator"].includes(role)) {
+      addTool("Student registration","Publish windows and review semester or course requests",studentRegistrationPanel);
       addTool("Attendance corrections", "Review and correct published marks", attendanceCorrectionsPanel);
     }
     if (["professor","assistant_professor","hod"].includes(role)) {
@@ -236,6 +240,7 @@ function render(data) {
     if (["professor", "assistant_professor", "hod", "exam_cell"].includes(role)) {
       addTool("Marks and results", "Enter, review, and prepare marks for publication", () => marksPanel(role));
     }
+    if(role==="finance")addTool("Student scholarships","Publish schemes and review applications",scholarshipApplicationsPanel);
     if (["finance", "management"].includes(role)) {
       addTool("Finance", "Invoices, adjustments, and reconciliation", () => financeLedgerPanel(role));
       addTool("Fee reminder emails", "Configure consent-based reminders and review delivery", () => feeEmailPanel(role));
@@ -1901,6 +1906,28 @@ function editCurriculum(role, offering) {
 async function attendanceCorrectionsPanel() {
   const rows = await api("/attendance-corrections");
   panel.replaceChildren(element("h3", "Attendance corrections"));
+  const requests = await api("/attendance-requests");
+  for (const request of requests) {
+    const row = rows.find(mark => mark.session_id === request.session_id && mark.student_id === request.user_id);
+    const card = element("article");
+    card.append(element("h4", "Student correction request · " + (row?.student || "Student")),
+      element("p", request.reason + " · " + labelFor(request.status)));
+    if (request.note) card.append(element("p", request.note));
+    if (request.status === "pending" && row) {
+      const status = choices("Corrected status", "status", ["present","absent","late","excused"].map(value => [value,labelFor(value)]));
+      const credit = fillField("Credit from 0 to 1 (blank excludes it)", "credit", row.credit, "number", false);
+      credit.querySelector("input").step = "0.0001";
+      card.append(form("Record decision", [choices("Decision", "decision", [["approved","Approve"],["rejected","Reject"]]),status,credit,field("Decision reason", "reason")], async data => {
+        await api("/attendance-requests/" + request.id + "/decision", "PUT", {
+          approve:data.decision === "approved", reason:data.reason, expected_status:row.status,
+          expected_credit:row.credit, status:data.status, credit:data.credit || null,
+        });
+        await attendanceCorrectionsPanel();
+      }));
+    }
+    panel.append(card);
+  }
+
   if (!rows.length) panel.append(element("p", "No published marks are available for your departments."));
   for (const row of rows) {
     const card = element("article");
@@ -3002,4 +3029,76 @@ function academicCalendarEditor(role, programs, entry, year) {
     await api("/academic/calendar/" + id, "PUT", {...values, program: values.program || null, term: values.term ? Number(values.term) : null});
     await academicCalendarPanel(role, Number(values.starts_on.slice(0, 4)));
   }));
+}
+
+async function campusActivitiesPanel(){
+  const rows=await api("/activities");
+  panel.replaceChildren(element("h3","Events and clubs"));
+  panel.append(form("Publish activity",[
+    choices("Type","kind",[["event","Event"],["club","Club"],["mentorship","Alumni mentorship campaign"]]),field("Title","title"),field("Description","description"),
+    field("Capacity","capacity","number"),field("Registration opens","opens_at","datetime-local"),
+    field("Registration closes","closes_at","datetime-local"),field("Starts","starts_at","datetime-local"),field("Ends","ends_at","datetime-local")
+  ],async data=>{
+    await api("/activities","POST",{id:crypto.randomUUID(),kind:data.kind,title:data.title,description:data.description,
+      capacity:Number(data.capacity),opens_at:new Date(data.opens_at).toISOString(),closes_at:new Date(data.closes_at).toISOString(),
+      starts_at:new Date(data.starts_at).toISOString(),ends_at:new Date(data.ends_at).toISOString(),published:true,cancelled:false});
+    await campusActivitiesPanel();
+  }));
+  for(const row of rows){
+    const card=element("article");
+    card.append(element("h4",row.title+" · "+row.id),element("p",labelFor(row.status)));
+    if(row.status==="pending"||(row.status==="registered"&&["event","mentorship"].includes(row.kind)))card.append(form("Record decision",[
+      choices("Decision","status",row.status==="pending"?[["registered","Approve membership"],["rejected","Reject membership"]]:[["attended","Confirm participation after event ends"]]),field("Reason","reason")
+    ],async data=>{await api("/activities/"+row.id+"/decision","PUT",data);await campusActivitiesPanel();}));
+    if(row.note)card.append(element("p",row.note));panel.append(card);
+  }
+}
+
+async function mentorAppointmentsPanel(){
+  const rows=await api("/mentor-appointments");
+  panel.replaceChildren(element("h3","Mentor appointments"));
+  panel.append(form("Publish available time",[field("Starts","starts_at","datetime-local"),field("Ends","ends_at","datetime-local"),field("Location or meeting link","location")],async data=>{
+    await api("/mentor-appointments","POST",{id:crypto.randomUUID(),starts_at:new Date(data.starts_at).toISOString(),ends_at:new Date(data.ends_at).toISOString(),location:data.location});
+    await mentorAppointmentsPanel();
+  }));
+  for(const row of rows){const card=element("article");card.append(element("h4",row.reason),element("p",row.status+" · "+row.slot_id));panel.append(card);}
+}
+
+async function scholarshipApplicationsPanel(){
+  const rows=await api("/scholarships");panel.replaceChildren(element("h3","Student scholarships"));
+  panel.append(form("Publish scholarship",[field("Title","title"),field("Eligibility and evidence requirements","requirements"),field("Award amount in paise","amount_paise","number"),field("Application deadline","closes_at","datetime-local")],async data=>{
+    await api("/scholarships","POST",{id:crypto.randomUUID(),title:data.title,requirements:data.requirements,amount_paise:Number(data.amount_paise),closes_at:new Date(data.closes_at).toISOString()});await scholarshipApplicationsPanel();
+  }));
+  for(const row of rows){const card=element("article");card.append(element("h4","Application "+row.id),element("p",row.statement+" · "+row.status));
+    if(row.status==="pending")card.append(form("Record Finance review",[choices("Decision","decision",[["propose","Propose award for Management approval"],["reject","Reject application"]]),field("Decision reason","reason")],async data=>{
+      await api("/scholarships/"+row.id+"/decision","PUT",{propose:data.decision==="propose",reason:data.reason});await scholarshipApplicationsPanel();
+    }));panel.append(card);
+  }
+}
+
+async function alumniCommunityPanel(){
+  const data=await api("/alumni-community");panel.replaceChildren(element("h3","Alumni community review"));
+  for(const [kind,rows] of [["profile",data.profiles],["post",data.posts]])for(const row of rows){
+    const card=element("article");card.append(element("h4",row.headline||row.kind),element("p",(row.body||row.bio||"")+" · "+row.status));
+    if(row.status==="pending")card.append(form("Record review",[choices("Decision","decision",[["approve","Approve"],["reject","Reject"]]),field("Reason","reason")],async value=>{
+      await api("/alumni-community/"+(kind==="profile"?row.user_id:row.id)+"/decision","PUT",{profile:kind==="profile",approve:value.decision==="approve",reason:value.reason});await alumniCommunityPanel();
+    }));panel.append(card);
+  }
+}
+
+async function studentRegistrationPanel(){
+  const rows=await api("/registration"),catalog=await api("/registration/configuration");panel.replaceChildren(element("h3","Student registration"));
+  panel.append(form("Publish registration window",[
+    choices("Program","program_id",catalog.programs.map(p=>[p.id,p.name])),choices("Semester","semester_id",catalog.semesters.map(s=>[s.id,s.label])),field("Semester number","semester_number","number"),
+    field("Opens","opens_at","datetime-local"),field("Closes","closes_at","datetime-local"),choices("Course","offering_id",catalog.offerings.map(c=>[c.id,c.code+" · "+c.title])),field("Course capacity","capacity","number")
+  ],async value=>{
+    await api("/registration/windows","POST",{id:crypto.randomUUID(),program_id:value.program_id,semester_id:value.semester_id,semester_number:Number(value.semester_number),
+      opens_at:new Date(value.opens_at).toISOString(),closes_at:new Date(value.closes_at).toISOString(),options:[{offering_id:value.offering_id,capacity:Number(value.capacity)}]});
+    await studentRegistrationPanel();
+  }));
+  for(const row of rows){const card=element("article");card.append(element("h4",row.kind+" · "+row.id),element("p",row.reason+" · "+row.status));
+    if(row.status==="pending")card.append(form("Record decision",[choices("Decision","decision",[["approve","Approve"],["reject","Reject"]]),field("Reason","reason")],async value=>{
+      await api("/registration/"+row.id+"/decision","PUT",{approve:value.decision==="approve",reason:value.reason});await studentRegistrationPanel();
+    }));panel.append(card);
+  }
 }

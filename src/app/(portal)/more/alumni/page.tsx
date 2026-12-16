@@ -1,3 +1,5 @@
+import {dataMode} from "@/lib/data/mode";
+import {SharedAlumniCommunity} from "@/features/portal/screens";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ActionForm } from "@/components/client";
@@ -36,6 +38,7 @@ export default async function Alumni() {
           </Disclosure>
         )}
       </Section>
+      {dataMode()==="fastapi"&&<SharedAlumniCommunity/>}
     </>
   );
 }

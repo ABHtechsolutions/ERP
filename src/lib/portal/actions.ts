@@ -18,6 +18,24 @@ export async function portalForm(key:string,values:Record<string,unknown>,form:F
     return id;
   };
   switch(key){
+    case "portalRegistration":
+      await portalJson("/me/registration",token,json("POST",{id:operation(),window_id:text("windowId"),kind:text("kind"),offering_id:text("kind")==="semester"?null:text("offeringId"),reason:text("reason")}));
+      return {message:"Registration request saved for academic review."};
+    case "portalAlumniProfile":
+      await portalJson("/me/alumni-community/profile",token,json("PUT",{headline:text("headline"),bio:text("bio"),career:text("career"),visible:values.visible===true}));
+      return {message:"Profile saved for alumni eligibility review."};
+    case "portalAlumniPost":
+      await portalJson("/me/alumni-community/posts",token,json("POST",{id:operation(),kind:text("kind"),body:text("body")}));
+      return {message:"Post saved for moderation."};
+    case "portalScholarship":
+      await portalJson("/me/scholarships",token,json("POST",{id:operation(),scheme_id:text("schemeId"),invoice_id:text("invoiceId"),document_id:text("documentId"),statement:text("statement")}));
+      return {message:"Scholarship application saved for Finance review."};
+    case "portalMentorBooking":
+      await portalJson("/me/mentor-appointments",token,json("POST",{id:operation(),slot_id:text("slotId"),reason:text("topic"),replaces:text("replaces")||null}));
+      return {message:"Appointment saved."};
+    case "correction":
+      await portalJson("/me/attendance/requests",token,json("POST",{id:operation(),session_id:text("attendanceId"),reason:text("reason")}));
+      return {message:"Attendance correction sent for review."};
     case "portalAssignment":{
       const file=form.get("file");let attachment;
       if(file instanceof File && file.size){
@@ -120,6 +138,17 @@ export async function portalForm(key:string,values:Record<string,unknown>,form:F
 export async function portalAction(name:string,id:string):Promise<Done>{
   const token=await authenticated(),target=encodeURIComponent(id);
   switch(name){
+    case "cancelMentorBooking":
+      await portalJson("/me/mentor-appointments",token,json("POST",{id:crypto.randomUUID(),replaces:id,reason:"Cancelled by student",cancel:true}));
+      return {message:"Appointment cancelled."};
+
+    case "registerEvent":case "joinClub":
+      await portalJson(`/me/activities/${target}/join`,token,json("PUT",{}));
+      return {message:name==="joinClub"?"Club membership requested.":"Event registration saved."};
+    case "cancelEvent":
+      await portalJson(`/me/activities/${target}/cancel`,token,json("PUT",{}));
+      return {message:"Registration cancelled."};
+
     case "readNotification":await portalJson(`/me/notifications/${target}/read`,token,{method:"PUT"});return {message:"Notification marked as read."};
     case "readNotifications":case "readAllNotifications":case "markAllRead":await portalJson("/me/notifications/read-all",token,{method:"PUT"});return {message:"Notifications marked as read."};
     case "reserveBook":await portalJson(`/me/library/reserve/${target}`,token,{method:"PUT"});return {message:"Book reserved."};

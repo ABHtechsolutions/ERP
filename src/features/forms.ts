@@ -95,6 +95,22 @@ export const forms = {
     { name: "courseId", label: "Course", type: "select" }, { name: "title", label: "Title" }, { name: "body", label: "Question", type: "textarea" },
   ]),
   reply: define("Post reply", z.object({ postId: id, body: required("a reply", 2000) }), [{ name: "body", label: "Reply", type: "textarea" }]),
+  portalRegistration: define("Submit registration request",z.object({windowId:chosen,kind:z.enum(["semester","elective","add","drop"]),offeringId:optional(100),reason:long("your request")}),[
+    {name:"kind",label:"Request type",type:"select",options:[{value:"semester",label:"Semester enrollment"},{value:"elective",label:"Choose elective"},{value:"add",label:"Add course"},{value:"drop",label:"Drop course"}]},
+    {name:"offeringId",label:"Course (leave blank for semester enrollment)",type:"select",optional:true},{name:"reason",label:"Reason",type:"textarea"}
+  ]),
+  portalAlumniProfile: define("Save alumni profile",z.object({headline:required("a headline",200),bio:optional(2000),career:optional(500),visible:checkbox}),[
+    {name:"headline",label:"Profile headline"},{name:"bio",label:"About you",type:"textarea"},{name:"career",label:"Career update"},{name:"visible",label:"Show my approved profile to this institution",type:"checkbox"}
+  ]),
+  portalAlumniPost: define("Submit for review",z.object({kind:z.enum(["community","referral"]),body:long("your post")}),[
+    {name:"kind",label:"Post type",type:"select",options:[{value:"community",label:"Community update"},{value:"referral",label:"Career referral"}]},{name:"body",label:"Post",type:"textarea"}
+  ]),
+  portalScholarship: define("Apply for scholarship",z.object({schemeId:chosen,invoiceId:chosen,documentId:chosen,statement:long("your application")}),[
+    {name:"invoiceId",label:"Fee invoice",type:"select"},{name:"documentId",label:"Verified supporting document",type:"select"},{name:"statement",label:"Application statement",type:"textarea"}
+  ]),
+  portalMentorBooking: define("Save appointment",z.object({slotId:chosen,topic:long("the meeting topic"),replaces:optional(100)}),[
+    {name:"slotId",label:"Available time",type:"select"},{name:"topic",label:"Meeting topic",type:"textarea"}
+  ]),
   booking: define("Book meeting", z.object({ slotId: chosen, topic: required("a topic", 200) }), [
     { name: "slotId", label: "Time", type: "select" }, { name: "topic", label: "What do you want to discuss?" },
   ]),

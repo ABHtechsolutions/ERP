@@ -1,4 +1,7 @@
 import "server-only";
+import {studentWorkflowsReady} from "@/lib/portal/workflows-ready";
+import {UnavailableScreen} from "./unavailable";
+import {WorkflowLiveRefresh} from "./live-refresh";
 import { randomUUID } from "node:crypto";
 import { ActionButton, ActionForm } from "@/components/client";
 import { Disclosure, ListOr, PageHeader, Row, Section, Status, button, Notice } from "@/components/ui";
@@ -47,9 +50,13 @@ type AttendanceCount={present:number;absent:number;late:number;excused:number;co
 export async function SharedAttendance(){
   const data=await studentApi<{minimum_percentage:number|null;overall:AttendanceCount;courses:Array<AttendanceCount&{offering_id:string;course_code:string;course_title:string}>}>("/me/attendance");
   const history=await studentApi<Array<{session_id:string;course_title:string;class_date:string;status:string;remarks:string|null}>>("/me/attendance/history");
-  return <><PageHeader title="Attendance" subtitle={data.minimum_percentage===null?"Minimum not configured":`Minimum ${data.minimum_percentage}%`} back={{href:"/academics",label:"Academics"}}/>
+  const correctionsReady=await studentWorkflowsReady();
+  const requests=correctionsReady?await studentApi<Array<{id:string;session_id:string;reason:string;status:string;note:string|null}>>("/me/attendance/requests"):[];
+  return <><WorkflowLiveRefresh/><PageHeader title="Attendance" subtitle={data.minimum_percentage===null?"Minimum not configured":`Minimum ${data.minimum_percentage}%`} back={{href:"/academics",label:"Academics"}}/>
     <Section title="This semester"><p className="text-4xl font-light">{data.overall.percentage===null?"Not recorded":`${data.overall.percentage}%`}</p><p className="mt-4 text-muted">{data.overall.counted_sessions} counted sessions · {data.overall.present} present · {data.overall.late} late · {data.overall.absent} absent · {data.overall.excused} excused</p></Section>
     <Section title="By course"><ListOr items={data.courses} empty="No course attendance" render={c=><Row key={c.offering_id} title={`${c.course_code} · ${c.course_title}`} meta={`${c.present} present · ${c.late} late · ${c.absent} absent · ${c.excused} excused`} figure={c.percentage===null?"Not recorded":`${c.percentage}%`} status={<Status tone={c.below_minimum===null?"neutral":c.below_minimum?"amber":"green"}>{c.below_minimum===null?"Not evaluated":c.below_minimum?"Below minimum":"On track"}</Status>}/>}/></Section>
+    {correctionsReady&&<Section title="Request an attendance correction"><ActionForm form="correction" fields={forms.correction.fields.map(f=>f.name==="attendanceId"?{...f,label:"Class to review"}:f)} hidden={{operationKey:randomUUID()}} options={{attendanceId:history.filter(h=>!requests.some(r=>r.session_id===h.session_id)).map(h=>({value:h.session_id,label:`${h.course_title} · ${fmtDate(h.class_date)} · ${h.status}`}))}}/></Section>}
+    {correctionsReady&&<Section title="Correction requests"><ListOr items={requests} empty="No correction requests" render={r=><Row key={r.id} title={r.reason} meta={r.note??"Awaiting academic review"} figure={r.status}/>}/></Section>}
     <Section title="History"><ListOr items={history} empty="No attendance recorded" render={h=><Row key={h.session_id} title={h.course_title} meta={`${fmtDate(h.class_date)}${h.remarks?` · ${h.remarks}`:""}`} figure={h.status}/>}/></Section>
   </>;
 }
@@ -112,4 +119,78 @@ export async function SharedCourse({id}:{id:string}){
       <ActionButton action="toggleMaterial" id={l.id}>{l.completed?"Mark as not done":"Mark as done"}</ActionButton>
       {l.materials.map(m=><a key={m.id} className={button.text} href={`/api/portal/courses/${course.id}/lessons/${l.id}/materials/${m.id}`}>Download {m.filename}</a>)}
     </Section>)}</>;
+}
+
+export async function SharedCampus(){
+  if(!await studentWorkflowsReady())return <UnavailableScreen title="Events and clubs" reason="The shared backend update for this feature has not been activated yet. Your existing records are unchanged."/>;
+  const data=await studentApi<{activities:Array<{id:string;kind:string;title:string;description:string;starts_at:string;ends_at:string;opens_at:string;closes_at:string;capacity:number;cancelled:boolean}>;participations:Array<{id:string;activity_id:string;status:string;note:string|null;certificate_id:string|null}>}>("/me/activities");
+  return <><WorkflowLiveRefresh/><PageHeader title="Events and clubs" back={{href:"/more",label:"More"}}/>
+    {["event","club","mentorship"].map(kind=><Section key={kind} title={kind==="event"?"Events":kind==="club"?"Clubs":"Alumni mentorship campaigns"}><ListOr items={data.activities.filter(a=>a.kind===kind)} empty={kind==="event"?"No events published":kind==="club"?"No clubs published":"No mentorship campaigns published"} render={a=>{
+      const record=data.participations.find(p=>p.activity_id===a.id),now=Date.now();
+      const open=!a.cancelled&&Date.parse(a.opens_at)<=now&&Date.parse(a.closes_at)>now;
+      return <Row key={a.id} title={a.title} meta={`${a.description} · ${fmtDateTime(a.starts_at)} · Capacity ${a.capacity}`} status={<Status tone="neutral">{record?.status??(open?"Open":"Closed")}</Status>}>
+        {record?.note&&<p className="mt-2 text-muted">{record.note}</p>}
+        {!record&&open&&<ActionButton action={kind==="event"?"registerEvent":"joinClub"} id={a.id}>{kind==="event"?"Register":"Request membership"}</ActionButton>}
+        {record&&["pending","registered"].includes(record.status)&&(kind==="club"||Date.parse(a.starts_at)>now)&&<ActionButton action="cancelEvent" id={a.id} confirm="Cancel this registration or membership?">Cancel</ActionButton>}
+        {record?.certificate_id&&<a className={button.text} href={`/api/portal/activities/${record.id}/certificate`}>Download participation certificate</a>}
+      </Row>;
+    }}/></Section>)}
+  </>;
+}
+
+export async function SharedMentorAppointments(){
+  if(!await studentWorkflowsReady())return <UnavailableScreen title="Meeting booking" reason="The shared backend update for this feature has not been activated yet. Your existing records are unchanged."/>;
+  const data=await studentApi<{slots:Array<{id:string;starts_at:string;ends_at:string;location:string;available:boolean}>;bookings:Array<{id:string;slot_id:string;reason:string;status:string}>}>("/me/mentor-appointments");
+  const available=data.slots.filter(s=>s.available&&Date.parse(s.starts_at)>Date.now()&&!data.bookings.some(b=>b.slot_id===s.id&&b.status==="booked"));
+  const options={slotId:available.map(s=>({value:s.id,label:`${fmtDateTime(s.starts_at)} · ${s.location}`}))};
+  return <><WorkflowLiveRefresh/><PageHeader title="Meeting booking" back={{href:"/more",label:"More"}}/>
+    <Section title="Assigned mentor availability">{available.length?<ActionForm form="portalMentorBooking" hidden={{operationKey:randomUUID(),replaces:""}} options={options}/>:<p>No upcoming slots are available from your assigned mentor.</p>}</Section>
+    <Section title="Appointments"><ListOr items={data.bookings} empty="No appointments booked" render={b=>{
+      const slot=data.slots.find(s=>s.id===b.slot_id),future=slot&&Date.parse(slot.starts_at)>Date.now();
+      return <Row key={b.id} title={b.reason} meta={slot?`${fmtDateTime(slot.starts_at)} · ${slot.location}`:"Previous mentor slot"} figure={b.status}>
+        {b.status==="booked"&&future&&<><ActionButton action="cancelMentorBooking" id={b.id} confirm="Cancel this appointment?">Cancel</ActionButton>
+          {available.length>0&&<Disclosure label="Reschedule"><ActionForm form="portalMentorBooking" hidden={{operationKey:randomUUID(),replaces:b.id}} options={options}/></Disclosure>}</>}
+      </Row>;
+    }}/></Section></>;
+}
+
+export async function SharedScholarships(){
+  if(!await studentWorkflowsReady())return <UnavailableScreen title="Scholarships" reason="The shared backend update for this feature has not been activated yet. Your existing records are unchanged."/>;
+  const data=await studentApi<{schemes:Array<{id:string;title:string;requirements:string;amount_paise:number;closes_at:string}>;applications:Array<{id:string;scheme_id:string;statement:string;status:string;note:string|null}>;outcomes:Array<{id:string;status:string|null;reason:string|null}>;documents:Array<{id:string;kind:string;status:string;has_attachment:boolean}>;invoices:Array<{id:string;reference:string}>}>("/me/scholarships");
+  const documents=data.documents.filter(d=>d.status==="verified"&&d.has_attachment);
+  return <><WorkflowLiveRefresh/><PageHeader title="Scholarships" back={{href:"/more",label:"More"}}/>
+    <Notice title="Approval and fee balance" tone="neutral">Finance reviews your application and proposes the award. Management must approve it before your fee balance changes.</Notice>
+    <Section title="Available schemes"><ListOr items={data.schemes} empty="No scholarship schemes published" render={scheme=>{
+      const application=data.applications.find(a=>a.scheme_id===scheme.id),outcome=data.outcomes.find(o=>o.id===application?.id);
+      return <Row key={scheme.id} title={scheme.title} meta={`${scheme.requirements} · Closes ${fmtDateTime(scheme.closes_at)}`} figure={rupees(scheme.amount_paise/100)} status={application?<Status tone="neutral">{outcome?.status??application.status}</Status>:undefined}>
+        {application?<p className="mt-3">{outcome?.reason??application.note??"Awaiting review"}</p>:Date.parse(scheme.closes_at)>Date.now()&&
+          (documents.length&&data.invoices.length?<Disclosure label="Apply"><ActionForm form="portalScholarship" hidden={{schemeId:scheme.id,operationKey:randomUUID()}} options={{invoiceId:data.invoices.map(i=>({value:i.id,label:i.reference})),documentId:documents.map(d=>({value:d.id,label:d.kind}))}}/></Disclosure>:<p className="mt-3 text-muted">A fee invoice and verified supporting document are required. Upload documents through Documents.</p>)}
+      </Row>;
+    }}/></Section></>;
+}
+
+export async function SharedAlumniCommunity(){
+  if(!await studentWorkflowsReady())return <UnavailableScreen title="Alumni community" reason="The shared backend update for this feature has not been activated yet. Your existing records are unchanged."/>;
+  const data=await studentApi<{user_id:string;profiles:Array<{user_id:string;headline:string;bio:string;career:string;visible:boolean;status:string;note:string|null}>;posts:Array<{id:string;kind:string;body:string;status:string;note:string|null}>}>("/me/alumni-community");
+  const own=data.profiles.find(p=>p.user_id===data.user_id);
+  return <><WorkflowLiveRefresh/><Section title="Alumni profile"><p className="mb-4 text-muted">Academic records stay read-only. An administrator verifies graduation clearance before publishing your opt-in profile. Profile edits require a new review.</p>
+    {own&&<p className="mb-4">{own.status} · {own.note??""}</p>}
+    <ActionForm form="portalAlumniProfile" defaults={{headline:own?.headline??"",bio:own?.bio??"",career:own?.career??"",visible:own?.visible??false}}/>
+    </Section><Section title="Alumni community"><ListOr items={data.profiles.filter(p=>p.visible&&p.status==="approved")} empty="No approved profiles shared yet" render={p=><Row key={p.user_id} title={p.headline} meta={`${p.career} · ${p.bio}`}/>}/></Section>
+    <Section title="Community updates and referrals"><ListOr items={data.posts} empty="No community updates or referrals" render={p=><Row key={p.id} title={p.kind==="referral"?"Career referral":"Community update"} meta={p.body} figure={p.status}>{p.note&&<p>{p.note}</p>}</Row>}/>
+      {own?.status==="approved"&&own.visible&&<Disclosure label="Share an update or referral"><ActionForm form="portalAlumniPost" hidden={{operationKey:randomUUID()}}/></Disclosure>}
+    </Section></>;
+}
+
+export async function SharedRegistration(){
+  if(!await studentWorkflowsReady())return <UnavailableScreen title="Registration" reason="The shared backend update for this feature has not been activated yet. Your existing records are unchanged."/>;
+  const data=await studentApi<{windows:Array<{id:string;semester_number:number;opens_at:string;closes_at:string}>;options:Array<{window_id:string;offering_id:string;capacity:number;title:string;code:string;elective:boolean}>;requests:Array<{id:string;kind:string;reason:string;status:string;note:string|null}>;enrollments:Array<{offering_id:string}>;terms:Array<{window_id:string}>}>("/me/registration");
+  return <><WorkflowLiveRefresh/><PageHeader title="Registration" back={{href:"/academics",label:"Academics"}}/>
+    <Section title="Semester and course requests"><p className="mb-4 text-muted">Semester enrollment must be approved before elective or course-change requests. Course changes take effect only after academic approval; previous submissions and grades are retained.</p>
+      <ListOr items={data.windows} empty="No registration windows published" render={w=>{
+        const open=Date.parse(w.opens_at)<=Date.now()&&Date.parse(w.closes_at)>Date.now();
+        return <Row key={w.id} title={`Semester ${w.semester_number}`} meta={`Closes ${fmtDateTime(w.closes_at)}`} figure={data.terms.some(t=>t.window_id===w.id)?"Enrolled":open?"Open":"Closed"}>
+          {open&&<Disclosure label="Make a request"><ActionForm form="portalRegistration" hidden={{windowId:w.id,operationKey:randomUUID()}} options={{offeringId:data.options.filter(o=>o.window_id===w.id).map(o=>({value:o.offering_id,label:`${o.code} · ${o.title}${o.elective?" · Elective":""} · Capacity ${o.capacity}`}))}}/></Disclosure>}
+        </Row>;
+      }}/></Section><Section title="Request history"><ListOr items={data.requests} empty="No registration requests" render={q=><Row key={q.id} title={q.kind} meta={`${q.reason} · ${q.note??"Awaiting academic review"}`} figure={q.status}/>}/></Section></>;
 }

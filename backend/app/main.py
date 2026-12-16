@@ -22,7 +22,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.core.database import make_engine, set_identity
 from app.core.pdf import text_pdf
-from app.modules import academic_calendar, staff_action_policy, student_oidc, staff_oidc, staff_reporting, student_campus
+from app.modules import academic_calendar, student_registration, alumni_community, scholarships, mentor_appointments, campus_activities, staff_action_policy, student_oidc, staff_oidc, staff_reporting, student_campus
 from app.modules import academic_records, account_setup, admissions, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, management_analytics, notifications, quizzes, staff, staff_accounts, staff_exams, staff_finance, staff_marks, staff_mfa, staff_operations, staff_teaching, staff_workflows, student_documents, student_services, students, support
 
 bearer = HTTPBearer(auto_error=False)
@@ -181,6 +181,19 @@ def create_app(
         if not enforced:
             raise HTTPException(503, "Database access controls unavailable")
         return {"status": "ok"}
+
+    @app.get("/api/v1/auth/student-workflows")
+    def student_workflow_readiness(response:Response):
+        response.headers["Cache-Control"]="no-store"
+        signatures=("portal.submit_attendance_request(uuid,uuid,text)","portal.join_campus_activity(uuid,boolean)",
+            "portal.available_mentor_slots()","portal.own_scholarship_outcomes()","portal.alumni_review_queue()",
+            "portal.student_registration_options()","portal.registration_configuration()","portal.student_workflow_notice()")
+        try:
+            with engine.connect() as connection:
+                ready=all(connection.scalar(text("SELECT to_regprocedure(:signature) IS NOT NULL"),{"signature":name}) for name in signatures)
+            return {"ready":ready}
+        except SQLAlchemyError:
+            raise HTTPException(503,"The portal is temporarily unavailable") from None
 
     @app.post("/api/v1/auth/login", response_model=auth.Tokens)
     def login(body: auth.Login, request: Request, response: Response):
@@ -1958,6 +1971,192 @@ def create_app(
         if permission not in student_services.permissions(connection):
             raise HTTPException(403, "Staff permission required")
 
+    @app.get("/api/v1/me/registration")
+    def own_registration(credentials:Bearer,response:Response):
+        response.headers["Cache-Control"]="no-store"
+        with engine.begin() as connection:
+            authenticated(connection,credentials)
+            return {"windows":staff_operations.rows(connection,"SELECT * FROM portal.registration_windows ORDER BY closes_at DESC LIMIT 100"),
+                "options":staff_operations.rows(connection,"SELECT * FROM portal.student_registration_options() LIMIT 500"),
+                "requests":staff_operations.rows(connection,"SELECT * FROM portal.registration_requests ORDER BY submitted_at DESC LIMIT 200"),
+                "enrollments":staff_operations.rows(connection,"SELECT offering_id FROM portal.current_enrollments"),
+                "terms":staff_operations.rows(connection,"SELECT * FROM portal.student_term_enrollments")}
+
+    @app.post("/api/v1/me/registration",status_code=204)
+    def student_registration_request(body:student_registration.Request,credentials:Bearer):
+        with engine.begin() as connection:
+            authenticated(connection,credentials)
+            staff_operations.run(connection,"SELECT portal.submit_registration(:id,:window_id,:kind,:offering_id,:reason)",body.model_dump())
+
+    @app.get("/api/v1/staff/registration/configuration")
+    def registration_configuration(credentials:Bearer,response:Response):
+        response.headers["Cache-Control"]="no-store"
+        with engine.begin() as connection:
+            active_staff(connection,credentials,("hod","academic_coordinator"))
+            return connection.scalar(text("SELECT portal.registration_configuration()"))
+
+    @app.post("/api/v1/staff/registration/windows",status_code=204)
+    def create_registration_window(body:student_registration.Window,credentials:Bearer):
+        with engine.begin() as connection:
+            active_staff(connection,credentials,("hod","academic_coordinator"))
+            values=body.model_dump();values["options"]=json.dumps([o.model_dump(mode="json") for o in body.options])
+            staff_operations.run(connection,"""SELECT portal.publish_registration_window(:id,:program_id,:semester_id,:semester_number,
+                :opens_at,:closes_at,CAST(:options AS jsonb))""",values)
+
+    @app.get("/api/v1/staff/registration")
+    def student_registration_queue(credentials:Bearer,response:Response):
+        response.headers["Cache-Control"]="no-store"
+        with engine.begin() as connection:
+            active_staff(connection,credentials,("hod","academic_coordinator"))
+            return staff_operations.rows(connection,"SELECT * FROM portal.registration_queue()")
+
+    @app.put("/api/v1/staff/registration/{target}/decision",status_code=204)
+    def student_registration_decision(target:UUID,body:student_registration.Review,credentials:Bearer):
+        with engine.begin() as connection:
+            active_staff(connection,credentials,("hod","academic_coordinator"))
+            staff_operations.run(connection,"SELECT portal.review_registration(:target,:approve,:reason)",{"target":target,**body.model_dump()})
+
+    @app.get("/api/v1/me/alumni-community")
+    def student_alumni_community(credentials: Bearer,response: Response):
+        response.headers["Cache-Control"]="no-store"
+        with engine.begin() as connection:
+            identity=authenticated(connection,credentials)
+            return {"user_id":identity.user_id,"profiles":staff_operations.rows(connection,"SELECT * FROM portal.alumni_profiles ORDER BY user_id LIMIT 200"),
+                "posts":staff_operations.rows(connection,"SELECT * FROM portal.alumni_posts ORDER BY created_at DESC LIMIT 200")}
+
+    @app.put("/api/v1/me/alumni-community/profile",status_code=204)
+    def save_student_alumni_profile(body: alumni_community.Profile,credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection,credentials)
+            staff_operations.run(connection,"SELECT portal.save_alumni_profile(:headline,:bio,:career,:visible)",body.model_dump())
+
+    @app.post("/api/v1/me/alumni-community/posts",status_code=204)
+    def submit_student_alumni_post(body: alumni_community.Post,credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection,credentials)
+            staff_operations.run(connection,"SELECT portal.submit_alumni_post(:id,:kind,:body)",body.model_dump())
+
+    @app.get("/api/v1/staff/alumni-community")
+    def staff_alumni_community(credentials: Bearer,response: Response):
+        response.headers["Cache-Control"]="no-store"
+        with engine.begin() as connection:
+            active_staff(connection,credentials,("management","user_admin"))
+            return connection.scalar(text("SELECT portal.alumni_review_queue()"))
+
+    @app.put("/api/v1/staff/alumni-community/{target}/decision",status_code=204)
+    def review_student_alumni_record(target:UUID,body:alumni_community.Review,credentials:Bearer):
+        with engine.begin() as connection:
+            active_staff(connection,credentials,("management","user_admin"))
+            staff_operations.run(connection,"SELECT portal.review_alumni_record(:target,:profile,:approve,:reason)",{"target":target,**body.model_dump()})
+
+    @app.get("/api/v1/me/scholarships")
+    def student_scholarships(credentials: Bearer,response: Response):
+        response.headers["Cache-Control"]="no-store"
+        with engine.begin() as connection:
+            authenticated(connection,credentials)
+            return {"schemes":staff_operations.rows(connection,"SELECT * FROM portal.scholarship_schemes ORDER BY closes_at,id LIMIT 200"),
+                "applications":staff_operations.rows(connection,"SELECT * FROM portal.scholarship_applications ORDER BY submitted_at DESC LIMIT 200"),
+                "outcomes":staff_operations.rows(connection,"SELECT * FROM portal.own_scholarship_outcomes()"),
+                "documents":student_documents.listing(connection),"invoices":staff_operations.rows(connection,"SELECT id,reference FROM portal.fee_invoices ORDER BY due_on LIMIT 200")}
+
+    @app.post("/api/v1/me/scholarships",status_code=204)
+    def apply_student_scholarship(body: scholarships.Application,credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection,credentials)
+            staff_operations.run(connection,"SELECT portal.apply_scholarship(:id,:scheme_id,:invoice_id,:document_id,:statement)",body.model_dump())
+
+    @app.post("/api/v1/staff/scholarships",status_code=204)
+    def publish_scholarship_scheme(body: scholarships.Scheme,credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection,credentials,("finance",),capability="finance")
+            staff_operations.run(connection,"SELECT portal.publish_scholarship(:id,:title,:requirements,:amount_paise,:closes_at)",body.model_dump())
+
+    @app.get("/api/v1/staff/scholarships")
+    def scholarship_review_queue(credentials: Bearer,response: Response):
+        response.headers["Cache-Control"]="no-store"
+        with engine.begin() as connection:
+            active_staff(connection,credentials,("finance",))
+            return staff_operations.rows(connection,"SELECT * FROM portal.scholarship_queue()")
+
+    @app.put("/api/v1/staff/scholarships/{target}/decision",status_code=204)
+    def review_student_scholarship(target: UUID,body: scholarships.Review,credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection,credentials,("finance",),capability="finance")
+            staff_operations.run(connection,"SELECT portal.review_scholarship(:target,:propose,:reason)",{"target":target,**body.model_dump()})
+
+    @app.get("/api/v1/me/mentor-appointments")
+    def own_mentor_appointments(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"]="no-store"
+        with engine.begin() as connection:
+            authenticated(connection,credentials)
+            return {"slots":list(connection.scalars(text("SELECT * FROM portal.available_mentor_slots()"))),
+                "bookings":staff_operations.rows(connection,"SELECT * FROM portal.mentor_bookings ORDER BY created_at DESC LIMIT 200")}
+
+    @app.post("/api/v1/me/mentor-appointments",status_code=204)
+    def change_own_appointment(body: mentor_appointments.Booking, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection,credentials)
+            mentor_appointments.change(connection,body)
+
+    @app.get("/api/v1/staff/mentor-appointments")
+    def assigned_appointments(credentials: Bearer,response: Response):
+        response.headers["Cache-Control"]="no-store"
+        with engine.begin() as connection:
+            active_staff(connection,credentials,("mentor",))
+            return staff_operations.rows(connection,"SELECT * FROM portal.mentor_booking_queue()")
+
+    @app.post("/api/v1/staff/mentor-appointments",status_code=204)
+    def publish_appointment_slot(body: mentor_appointments.Slot, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection,credentials,("mentor",),capability="mentoring")
+            staff_operations.run(connection,"SELECT portal.publish_mentor_slot(:id,:starts_at,:ends_at,:location)",body.model_dump())
+
+    @app.get("/api/v1/me/activities")
+    def student_activities(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return campus_activities.overview(connection)
+
+    @app.put("/api/v1/me/activities/{target}/{operation}", status_code=204)
+    def student_activity_change(target: UUID, operation: Literal["join","cancel"], credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            campus_activities.change(connection,target,operation=="cancel")
+
+    @app.get("/api/v1/me/activities/{target}/certificate")
+    def participation_certificate(target: UUID, credentials: Bearer):
+        from app.core.pdf import text_pdf
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            record=connection.execute(text("""SELECT certificate_id,certificate_name,certificate_title,issued_at
+              FROM portal.campus_participations WHERE id=:id AND status='attended' AND certificate_id IS NOT NULL"""),{"id":target}).one_or_none()
+            if record is None:raise HTTPException(404,"Certificate not available")
+            data=text_pdf(["Certificate of Participation",record.certificate_name,record.certificate_title,
+                "Reference: "+str(record.certificate_id),"Issued: "+str(record.issued_at)])
+        return Response(data,media_type="application/pdf",headers={"Cache-Control":"no-store",
+            "Content-Disposition":'attachment; filename="participation-certificate.pdf"',"X-Content-Type-Options":"nosniff"})
+
+    @app.post("/api/v1/staff/activities", status_code=204)
+    def publish_campus_activity(body: campus_activities.Activity, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management","user_admin"))
+            campus_activities.save(connection,body)
+
+    @app.get("/api/v1/staff/activities")
+    def campus_activity_requests(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management","user_admin"))
+            return list(connection.scalars(text("SELECT * FROM portal.campus_activity_review_records()")))
+
+    @app.put("/api/v1/staff/activities/{target}/decision", status_code=204)
+    def decide_campus_activity(target: UUID, body: campus_activities.Decision, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, ("management","user_admin"))
+            staff_operations.run(connection,"SELECT portal.review_campus_participation(:target,:status,:reason)",
+                {"target":target,**body.model_dump()})
+
     @app.get("/api/v1/me/library")
     def student_library(credentials: Bearer, response: Response, q: str = Query("", max_length=80)):
         response.headers["Cache-Control"] = "no-store"
@@ -2513,6 +2712,33 @@ def create_app(
             active_staff(connection, credentials, academic_review_roles, capability="teaching_curriculum")
             staff_operations.run(connection, "SELECT portal.decide_curriculum(:id,:approve,:reason)",
                                  {"id": change_id, **body.model_dump()})
+
+    @app.get("/api/v1/me/attendance/requests")
+    def own_attendance_requests(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            return staff_operations.rows(connection, "SELECT * FROM portal.attendance_requests ORDER BY created_at DESC LIMIT 200")
+
+    @app.post("/api/v1/me/attendance/requests", status_code=204)
+    def request_attendance_correction(body: staff_teaching.StudentAttendanceRequest, credentials: Bearer):
+        with engine.begin() as connection:
+            authenticated(connection, credentials)
+            staff_operations.run(connection, "SELECT portal.submit_attendance_request(:id,:session_id,:reason)", body.model_dump())
+
+    @app.get("/api/v1/staff/attendance-requests")
+    def requested_attendance_queue(credentials: Bearer, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with engine.begin() as connection:
+            active_staff(connection, credentials, academic_review_roles)
+            return staff_operations.rows(connection, "SELECT * FROM portal.attendance_request_queue()")
+
+    @app.put("/api/v1/staff/attendance-requests/{target}/decision", status_code=204)
+    def decide_requested_attendance(target: UUID, body: staff_teaching.AttendanceRequestDecision, credentials: Bearer):
+        with engine.begin() as connection:
+            active_staff(connection, credentials, academic_review_roles, capability="teaching_attendance")
+            staff_operations.run(connection, """SELECT portal.decide_attendance_request(:target,:approve,:reason,
+                :expected_status,:expected_credit,:status,:credit)""", {"target": target, **body.model_dump()})
 
     @app.get("/api/v1/staff/attendance-corrections")
     def scoped_attendance_queue(credentials: Bearer, response: Response):

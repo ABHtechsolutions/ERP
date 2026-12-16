@@ -70,3 +70,18 @@ class DiscussionModeration(BaseModel):
     id: UUID
     action: Literal["reply", "resolved", "reopened"]
     message: ops.Note
+
+
+class StudentAttendanceRequest(BaseModel):
+    id: UUID
+    session_id: UUID
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=1000)]
+
+
+class AttendanceRequestDecision(BaseModel):
+    approve: bool
+    reason: ops.Note
+    expected_status: AttendanceStatus
+    expected_credit: Decimal | None = Field(ge=0, le=1, decimal_places=4)
+    status: AttendanceStatus
+    credit: Decimal | None = Field(ge=0, le=1, decimal_places=4)

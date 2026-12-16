@@ -2,7 +2,7 @@ import { studentToken } from "@/lib/portal/session";
 import { portalRequest, PortalApiError } from "@/lib/portal/client";
 import { dataMode } from "@/lib/data/mode";
 const id="[0-9a-fA-F-]{36}";
-const allowed=new RegExp(`^(fees/structure|timetable/export|results/transcript|results/${id}/marksheet|fees/receipts/${id}|exams/${id}/hall-ticket|documents/${id}/download|announcements/${id}/attachment|courses/${id}/lessons/${id}/materials/${id}|assignments/${id}/receipts/${id}/file)$`);
+const allowed=new RegExp(`^(activities/${id}/certificate|fees/structure|timetable/export|results/transcript|results/${id}/marksheet|fees/receipts/${id}|exams/${id}/hall-ticket|documents/${id}/download|announcements/${id}/attachment|courses/${id}/lessons/${id}/materials/${id}|assignments/${id}/receipts/${id}/file)$`);
 export async function GET(_request:Request,{params}:{params:Promise<{path:string[]}>}){
   if(dataMode()!=="fastapi")return new Response(null,{status:404});
   const path=(await params).path.join("/");if(!allowed.test(path))return new Response(null,{status:404});

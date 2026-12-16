@@ -67,7 +67,7 @@ PYUPGRADE
 pg_dump -h "$qa" -p 55449 -Fc -d student_portal_test -f "$qa/synthetic.dump"
 createdb -h "$qa" -p 55449 -O portal_owner student_portal_restore
 pg_restore -h "$qa" -p 55449 --exit-on-error -d student_portal_restore "$qa/synthetic.dump"
-for table in students staff_profiles staff_audit_events academic_alert_policy program_departments academic_sections academic_section_students fee_email_deliveries admission_calendar_sync legacy_decision_audit academic_calendar_events; do
+for table in students staff_profiles staff_audit_events academic_alert_policy program_departments academic_sections academic_section_students fee_email_deliveries admission_calendar_sync legacy_decision_audit academic_calendar_events student_oidc_links attendance_requests campus_activities campus_participations campus_participation_history mentor_slots mentor_bookings scholarship_schemes scholarship_applications alumni_profiles alumni_posts registration_windows registration_options registration_requests withdrawn_enrollments student_term_enrollments; do
   query="select count(*) from portal.$table"
   before=$(psql -XAt -h "$qa" -p 55449 -d student_portal_test -v ON_ERROR_STOP=1 -c "$query")
   after=$(psql -XAt -h "$qa" -p 55449 -d student_portal_restore -v ON_ERROR_STOP=1 -c "$query")

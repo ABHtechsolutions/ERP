@@ -1,5 +1,5 @@
+import { SharedCampus } from "@/features/portal/screens";
 import {dataMode} from "@/lib/data/mode";
-import {UnavailableScreen} from "@/features/portal/unavailable";
 import { Download } from "lucide-react";
 import type { Metadata } from "next";
 import { ActionButton } from "@/components/client";
@@ -10,7 +10,7 @@ import { fmtDate, fmtDateTime } from "@/lib/domain/dates";
 export const metadata: Metadata = { title: "Community" };
 
 export default async function Campus() {
-  if(dataMode() === "fastapi")return <UnavailableScreen title="Events and clubs" reason="Events, clubs and memberships need matching shared-backend workflows."/>;
+  if(dataMode()==="fastapi")return <SharedCampus/>;
   const [events, registrations, clubs, memberships, certificates] = await Promise.all([
     load("events"), load("event_registrations"), load("clubs"), load("memberships"), load("certificates"),
   ]);

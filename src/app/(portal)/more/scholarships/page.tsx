@@ -1,5 +1,5 @@
 import {dataMode} from "@/lib/data/mode";
-import {UnavailableScreen} from "@/features/portal/unavailable";
+import {SharedScholarships} from "@/features/portal/screens";
 import type { Metadata } from "next";
 import { ActionForm } from "@/components/client";
 import { Disclosure, List, Notice, PageHeader, Row, Status } from "@/components/ui";
@@ -11,7 +11,7 @@ import { rupees } from "@/lib/domain/money";
 export const metadata: Metadata = { title: "Scholarships" };
 
 export default async function Scholarships() {
-  if(dataMode() === "fastapi")return <UnavailableScreen title="Scholarships" reason="Scholarship applications need matching shared-backend workflows."/>;
+  if(dataMode() === "fastapi")return <SharedScholarships/>;
   const [scholarships, applications, documents, results, attendance] = await Promise.all([
     load("scholarships"), load("scholarship_applications"), load("documents"), load("results"), load("attendance"),
   ]);
