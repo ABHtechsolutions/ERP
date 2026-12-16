@@ -1,12 +1,10 @@
 // Sends signed-out visitors to /login and refreshes Supabase cookies.
 // This is a convenience only: every page and action checks the session itself.
 import {legacyStudentDestination,studentOidcRoute} from "./lib/portal/legacy-route";
-import { portalRequest } from "./lib/portal/client.ts";
 import { createServerClient } from "@supabase/ssr";
-import { secureCookies } from "@/lib/secure-cookies";
 import { NextResponse, type NextRequest } from "next/server";
 
-const PUBLIC = ["/login", "/forgot-password", "/reset-password", "/auth/callback", "/api/payments/webhook", "/api/portal/status"];
+const PUBLIC = ["/login", "/forgot-password", "/reset-password", "/auth/callback", "/api/payments/webhook", "/api/portal/status", "/api/portal/refresh"];
 
 export async function proxy(request: NextRequest) {
   const mode=process.env.DATA_SOURCE??"fastapi";
@@ -20,21 +18,9 @@ export async function proxy(request: NextRequest) {
     if (PUBLIC.includes(request.nextUrl.pathname) || request.cookies.has("portal_student_access")) return NextResponse.next();
     const refresh=request.cookies.get("portal_student_refresh")?.value;
     if(refresh){
-      try {
-        const upstream=await portalRequest("/auth/refresh",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({refresh_token:refresh})});
-        if(upstream.ok){
-          const tokens=await upstream.json();
-          if(typeof tokens.access_token === "string" && typeof tokens.refresh_token === "string" && tokens.expires_in>0){
-            request.cookies.set("portal_student_access",tokens.access_token);
-            request.cookies.set("portal_student_refresh",tokens.refresh_token);
-            const response=NextResponse.next({request});
-            const opts={httpOnly:true,sameSite:"lax" as const,secure:secureCookies(),path:"/"};
-            response.cookies.set("portal_student_access",tokens.access_token,{...opts,maxAge:tokens.expires_in});
-            response.cookies.set("portal_student_refresh",tokens.refresh_token,{...opts,maxAge:604800});
-            return response;
-          }
-        }
-      }catch{ return new NextResponse("The portal is temporarily unavailable. Please try again.",{status:503}); }
+      // Refresh in a server route (middleware cannot see the backend address on Vercel). 303 turns a POST into a GET.
+      const next=request.nextUrl.pathname+request.nextUrl.search;
+      return NextResponse.redirect(new URL("/api/portal/refresh?next="+encodeURIComponent(next),request.url),["GET","HEAD"].includes(request.method)?307:303);
     }
     return NextResponse.redirect(new URL("/login", request.url));
   }

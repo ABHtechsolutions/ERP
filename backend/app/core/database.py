@@ -1,12 +1,29 @@
+import os
 from uuid import UUID
 
 from sqlalchemy import Connection, create_engine, text
 from sqlalchemy.engine import make_url
 
 
+def pool_size() -> int:
+    """Connections kept per backend process. Vercel starts many short-lived processes, so each keeps fewer to stay
+    under Supabase's per-role connection cap. PORTAL_DB_POOL_SIZE overrides (1 to 10)."""
+    try:
+        configured = int(os.getenv('PORTAL_DB_POOL_SIZE', ''))
+    except ValueError:
+        configured = 0
+    if configured > 0:
+        return min(configured, 10)
+    return 2 if os.getenv('VERCEL') else 3
+
+
 def make_engine(database_url: str):
     url = make_url(database_url)
     host = (url.host or '').lower()
+    if (url.password or '') in {'PASSWORD', 'YOUR_PASSWORD', 'REPLACE_PRIVATELY'} or host in {'host', 'pooler_host'} \
+            or 'PROJECTREF' in (url.username or ''):
+        raise ValueError('The database URL still contains a placeholder (PASSWORD, HOST or PROJECTREF). '
+                         'Replace it with your real Supabase values.')
     supabase_pool = host.endswith('.pooler.supabase.com')
     username = url.username or ''
     # Supavisor selects the project using a role.project-ref login. The effective
@@ -25,9 +42,9 @@ def make_engine(database_url: str):
     if supabase_pool:
         # Supavisor session mode has a per-role client cap. Reuse a bounded pool
         # instead of opening one connection for every simultaneous UI request.
-        # Three connections per process also leaves room for four local backends
+        # Three connections per process (two on Vercel) also leaves room for four local backends
         # against the verified 15-client testing pool. Identity is transaction-local.
-        options.update(pool_size=3, max_overflow=0, pool_timeout=30, pool_recycle=300)
+        options.update(pool_size=pool_size(), max_overflow=0, pool_timeout=30, pool_recycle=300)
         # Remain compatible with transaction-mode poolers too.
         options['connect_args']['prepare_threshold'] = None
     return create_engine(url, **options)
