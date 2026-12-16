@@ -1,6 +1,10 @@
 # Supabase testing status
 
-## Current audit — 15 December 2026
+## Current activation — 16 December 2026
+
+The authorized owner connection confirmed revision 0088, then upgraded the designated shared test project to **0097_student_workflow_notices** after a private backup and portable restore verification. All 123 existing table hashes were preserved during migration. All four Student and four Staff logins passed; shared event registrations and existing Student sessions survived a backend restart. See [activation report](student-workflows-2026-12-16.md) for evidence and limits. The original Mac database was untouched.
+
+## Historical read-only audit — 15 December 2026
 
 The old 0080 wording below is a historical checkpoint, not the current migration report. The 0088 calendar delivery and hosted restore were verified on 10 December; see `evidence/calendar-2026-12-10`. On 15 December, a read-only connection to the designated Supabase test project found 123 portal tables, including academic sections, fee-email deliveries and academic-calendar events. A characteristic deployed function or table from **each of 0081–0088** was confirmed in the catalog; this does not substitute for reading the protected version record. The restricted application role cannot SELECT `public.alembic_version`, so its exact recorded revision is **NOT VERIFIED in this audit**; an authorized private owner/admin configuration is required for that read. Do not rerun migrations merely because of this stale document.
 

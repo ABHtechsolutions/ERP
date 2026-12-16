@@ -190,7 +190,7 @@ def create_app(
             "portal.student_registration_options()","portal.registration_configuration()","portal.student_workflow_notice()")
         try:
             with engine.connect() as connection:
-                ready=all(connection.scalar(text("SELECT to_regprocedure(:signature) IS NOT NULL"),{"signature":name}) for name in signatures)
+                ready=connection.scalar(text("SELECT bool_and(to_regprocedure(q.signature) IS NOT NULL) FROM unnest(CAST(:signatures AS text[])) AS q(signature)"),{"signatures":list(signatures)})
             return {"ready":ready}
         except SQLAlchemyError:
             raise HTTPException(503,"The portal is temporarily unavailable") from None

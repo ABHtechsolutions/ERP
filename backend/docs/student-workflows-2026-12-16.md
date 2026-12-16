@@ -1,41 +1,43 @@
-# Twelve Student workflows — implementation and verification
+# Shared Supabase activation — 16 December 2026
 
-Implementation is complete for the eleven domain workflows below in the integration checkout. Student institutional SSO has a tested protocol and server-only UI handoff, but institutional activation remains partial. This report distinguishes local verification from shared deployment. No shared Supabase schema or original Mac database was changed.
+The eleven domain workflows are activated on the designated shared Supabase test project through migration 0097. The original Mac database and GitHub main were not modified. Runtime remains portal_app; new tables remain owned by portal_owner. Institutional SSO is still PARTIAL pending actual institutional identity-provider settings.
 
-| Workflow | Local status | Evidence / limits |
+A private backup was taken first. A portable local restore verified all 123 existing application table counts and the 0088 migration record. The original dump archives remain unchanged. The local restore copy excluded only Supabase-specific physical pg_attver column markers, which native PostgreSQL does not understand. Before/after migration hashes matched for all 123 existing tables.
+
+All four existing Student logins and all four Staff logins passed against the upgraded shared database. Each Student could read the activated attendance, campus, mentor, scholarship, alumni and registration endpoints. Staff published a synthetic event; all four Students saw it and saved registrations; Staff read all four registrations back. All four Student sessions and saved registrations survived a controlled FastAPI restart.
+
+Browser checks confirmed /shared-student?view=dashboard redirects to the original dashboard. Attendance, campus, mentor appointments, scholarships, alumni and registration pages all returned HTTP 200 with active workflows and no application errors. The frontend design is unchanged.
+
+## Evidence and limits
+
+See shared-activation.json for the redacted activation checks. The earlier isolated release passed 62 backend and 104 frontend tests, type check, production build, populated upgrade and backup/restore checks. The final batched readiness query additionally passed the targeted cross-institution regression test and restore checks.
+
+Shared database writes in this activation were a representative Staff-to-four-Students event/registration scenario, not a complete repeat of every workflow transition in Supabase. Individual business transitions, concurrency and denial cases for the eleven workflows were exercised in isolated PostgreSQL integration tests. See checks.json and the tests listed below. Actual institutional SSO browser sign-in and remote execution on the manager's laptop are not verified.
+
+## Eleven activated domain workflows
+
+| Workflow | Implementation and isolated evidence | Shared activation |
 | --- | --- | --- |
-| Institutional SSO | PARTIAL | Signed provider API tests: PKCE, nonce, expiry, replay, explicit linking, institution separation, unlink revocation; UI handoff implemented. Actual institutional provider and end-to-end SSO browser login not verified. |
-| Attendance corrections | VERIFIED in isolated tests | Student request, idempotent duplicate/concurrent submission, scoped HOD review, corrected published mark, own visibility, application restart; both portal screen connections. |
-| Event registration | VERIFIED in isolated tests | Registration window, capacity race, duplicates, cancellation; Staff publication and Student registration/refresh checked in browser. |
-| Club memberships | VERIFIED in isolated tests | Pending request, Staff decision, cancellation, released capacity, private participation/history records. |
-| Participation certificates | VERIFIED in isolated tests | No certificate before event completion and Staff confirmation; immutable issued name/title/reference; own protected PDF download. |
-| Alumni profiles/community/referrals | VERIFIED in isolated tests | Opt-in directory, clearance review, draft privacy, moderation and referral publication; positive profile/referral browser flow passed. |
-| Alumni mentorship/engagement | VERIFIED in isolated tests | Published mentorship campaign, capacity-controlled request, Staff acceptance and recorded participation; uses the same reviewed activity lifecycle. |
-| Scholarships | VERIFIED in isolated tests | Own verified evidence, Finance review/proposal, separate Management award approval, fee ledger change only after approval; positive two-account browser flow passed. |
-| Mentor appointments | VERIFIED in isolated tests | Assigned mentor, non-overlapping slots, slot race, booking, cancellation, atomic rescheduling, preserved original booking on failed move; positive booking browser flow passed. |
-| Semester enrollment | VERIFIED in isolated tests | Scoped program/term window, Student request, academic approval and term record; positive browser flow passed. |
-| Electives | VERIFIED in isolated tests | Published elective options, term enrollment prerequisite, capacity reservation/race and academic approval; one active elective request per term. |
-| Course add/drop | VERIFIED in isolated tests | Scoped requests and approval; withdrawn access excludes active course reads, existing enrollment/history is retained, approved add can restore access. |
+| Attendance corrections | Request, scoped HOD decision, published mark correction, duplicate/retry and restart tests | ACTIVE; endpoint/UI read verified |
+| Event registration | Time window, capacity race, cancellation and readback | ACTIVE; Staff-to-four-Students writes and restart verified |
+| Club memberships | Request, Staff approval/rejection, cancellation and released capacity | ACTIVE; catalog/participation endpoints available |
+| Participation certificates | Confirmed attendance after event completion, protected own PDF | ACTIVE; certificate logic tested in isolated integration |
+| Alumni profiles/community/referrals | Opt-in profiles, clearance review and moderated posts/referrals | ACTIVE; endpoint/UI read verified |
+| Alumni mentorship/engagement | Published campaigns, capacity-controlled request and reviewed participation | ACTIVE; campaign schema and endpoints available |
+| Scholarships | Owned verified evidence, Finance proposal, separate Management approval and fee ledger posting | ACTIVE; endpoint/UI read verified |
+| Mentor appointments | Assigned mentor, occupied-slot privacy, cancellation and atomic rescheduling | ACTIVE; endpoint/UI read verified |
+| Semester enrollment | Scoped window, request, academic approval and term record | ACTIVE; endpoint/UI read verified |
+| Electives | Term prerequisite, eligibility, capacity race and approval | ACTIVE; registration endpoint/UI read verified |
+| Course add/drop | Scoped approval, active-access withdrawal and retained academic history | ACTIVE; registration endpoint/UI read verified |
 
-All eleven domain workflows remain BLOCKED for shared deployment until an authorized migration-owner connection and a pre-migration backup are available. Do not label this report proof of working Supabase deployment.
+## Laptop setup
 
-## Validation
+Pull integration/student-ui-fastapi, install the declared dependencies, save the privately supplied backend-runtime.env outside Git with permissions 600, then run from the repository root:
 
-62 backend tests, 102 frontend tests, type check and production build passed. Populated upgrade from 0080 to 0097 preserved hashes for all 115 baseline tables. A dump/restore check verified every new domain table as well as the existing baseline tables. Explicit new endpoint tests cover cross-institution denial.
+```sh
+npm run portal:shared -- --env-file "$HOME/Downloads/backend-runtime.env"
+```
 
-Browser checks used a disposable database and isolated ports 3038/8038. Four Student accounts and four Staff accounts signed in successfully; each synthetic Staff account exposed its assigned 13 roles. All six updated Student pages and the Staff activity, mentor, scholarship, alumni and registration tools loaded. Browser actions and limitations are recorded in checks.json. A certificate PDF, all reschedule edge cases and full elective/add-drop transitions were exercised through API integration tests, rather than through complete browser scenarios.
+Student: http://127.0.0.1:3028/login. Staff: http://127.0.0.1:8028/demo/staff. Staff institution code: abh-tester-pilot. Use the unchanged privately supplied tester logins. No local PostgreSQL, migrations or owner account is needed. The private four-file handoff instructions have been updated. The manager still needs to pull the branch and start the launcher on his own laptop.
 
-## Persistence and screen updates
-
-Writes commit to PostgreSQL before a success response. Relevant Student screens refresh every 15 seconds while visible and not actively editing a form, and on returning focus. This is periodic refresh, not a WebSocket or Supabase Realtime subscription. Existing Student UI components, layout and styling are retained.
-
-## Safe deployment sequence
-
-1. Obtain a private owner/migration configuration for the designated new Supabase test project. Never use the original Mac database or elevate portal_app.
-2. Back up that test project and verify the backup can be restored before applying forward-only migrations.
-3. Apply Alembic through 0097 with the owner role. Continue using portal_app for the application runtime.
-4. Restart backend and frontend from the same integration commit; check /api/v1/auth/student-workflows returns ready=true.
-5. Repeat all eight original shared tester logins and cross-portal save/refresh checks against Supabase.
-6. For institutional SSO, privately configure all PORTAL_STUDENT_OIDC_* settings, use the frontend HTTPS callback /api/v1/auth/oidc/callback and explicitly provision authorized subject links. Do not automatically link by unverified email. Test the institution's real identity provider before activating its login option.
-
-The optional configuration names are documented in backend/.env.example without secret values. No tester credentials were changed. GitHub main is outside the requested change scope.
+Writes commit to PostgreSQL before success. Relevant Student screens refresh periodically while visible and not editing, plus on returning focus. This is periodic refresh, not a Supabase Realtime subscription.
