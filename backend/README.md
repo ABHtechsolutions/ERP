@@ -2,9 +2,9 @@
 
 The first development slice runs in this Codex workspace. It provides institution-scoped login by email or roll number, JWT access, rotating refresh sessions, logout, and self-service student profile access. It uses PostgreSQL, FastAPI, SQLAlchemy Core and Alembic.
 
-Run `scripts/start_demo.sh` and open [the localhost Student Portal](http://localhost:8000/demo). The [demo guide](docs/DEMO_GUIDE.md) and [local credentials](docs/DEMO_CREDENTIALS.md) cover startup, the presentation and replay.
+Run `scripts/start_demo.sh` and open [the localhost Student Portal](http://localhost:8000/demo). The [local shared database setup](docs/local-shared-database.md) and the [original Student UI connection](docs/original-student-ui-connection.md) cover startup and verification.
 
-See the [requirements matrix](docs/Requirements_Traceability_Matrix.csv), [PDF coverage checklist](docs/PDF_Coverage_Checklist.md), and [architecture, API and deployment handover](docs/Architecture_and_Handover.md).
+See the [requirements matrix](docs/staff-requirements-matrix.md), [completion checklist](docs/portal-completion-checklist.json), and [backend handoff](docs/staff-backend-handoff.md).
 
 ## Shared test database and isolated integration tests
 
@@ -153,7 +153,7 @@ Tests cover email and roll number sign-in, unauthorized requests, editable profi
 
 ## Current scope
 
-See [Student Portal Data Architecture V2.0](docs/Student_Portal_Data_Architecture_V2.0.md) for the broader architecture and the [demo guide](docs/DEMO_GUIDE.md) for verification, setup, and open decisions. The local portal includes conditional first-login setup, password recovery, profile preferences, course doubts, staff quiz authoring, assignment policies, leave decisions, attendance corrections, hall-ticket issuance, marksheets, transcripts and revaluation. It also includes sandbox fees and receipts, document review, certificate requests, support, announcements and the related dashboard widgets. Use the running server's `/docs` for the current API operations and schemas.
+See [Staff data architecture](docs/staff-data-architecture.md) for the broader architecture and the [Supabase testing status](docs/supabase-testing-status.md) for verification, setup, and open decisions. The local portal includes conditional first-login setup, password recovery, profile preferences, course doubts, staff quiz authoring, assignment policies, leave decisions, attendance corrections, hall-ticket issuance, marksheets, transcripts and revaluation. It also includes sandbox fees and receipts, document review, certificate requests, support, announcements and the related dashboard widgets. Use the running server's `/docs` for the current API operations and schemas.
 
 The local recovery flow writes a code to `.demo/recovery/<challenge-id>.txt` for fictional accounts. Configure `PORTAL_RECOVERY_SMTP_HOST` and `PORTAL_RECOVERY_FROM` for delivery outside the demo. The optional `PORTAL_RECOVERY_SMTP_PORT` defaults to 465. The server verifies the implicit TLS connection. Optional SMTP login uses `PORTAL_RECOVERY_SMTP_USER` and `PORTAL_RECOVERY_SMTP_PASSWORD`. For live payments, the selected institution provider requires a production integration and reconciliation configuration. Keep demo flags and seed data out of deployment.
 
