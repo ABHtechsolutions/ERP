@@ -5,6 +5,9 @@ export function dataMode(): DataMode {
   if (value !== "sample" && value !== "supabase" && value !== "shared" && value !== "fastapi") {
     throw new Error("DATA_SOURCE must be sample, supabase, shared or fastapi.");
   }
+  if (process.env.VERCEL_ENV === "production" && (value === "sample" || value === "supabase")) {
+    throw new Error("Sample and Supabase modes are disabled on production deployments.");
+  }
   return value;
 }
 export function assertLegacyDataAccess(): void {

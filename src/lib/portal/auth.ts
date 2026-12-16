@@ -1,5 +1,6 @@
 import "server-only";
 import { portalRequest } from "./client";
+import { forwardedClientIp } from "./client-ip";
 
 export type PortalTokens = {
   access_token: string;
@@ -20,7 +21,7 @@ export async function authenticatePortal(
   let response: Response;
   try {
     response = await portalRequest(path, {
-      method: "POST", headers: {"Content-Type":"application/json"},
+      method: "POST", headers: {"Content-Type":"application/json", ...await forwardedClientIp()},
       body: JSON.stringify({institution:institution.trim(),identifier:identifier.trim(),password}),
     });
   } catch {

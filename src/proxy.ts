@@ -3,6 +3,7 @@
 import {legacyStudentDestination,studentOidcRoute} from "./lib/portal/legacy-route";
 import { portalRequest } from "./lib/portal/client.ts";
 import { createServerClient } from "@supabase/ssr";
+import { secureCookies } from "@/lib/secure-cookies";
 import { NextResponse, type NextRequest } from "next/server";
 
 const PUBLIC = ["/login", "/forgot-password", "/reset-password", "/auth/callback", "/api/payments/webhook"];
@@ -27,7 +28,7 @@ export async function proxy(request: NextRequest) {
             request.cookies.set("portal_student_access",tokens.access_token);
             request.cookies.set("portal_student_refresh",tokens.refresh_token);
             const response=NextResponse.next({request});
-            const opts={httpOnly:true,sameSite:"lax" as const,secure:(process.env.APP_URL??"").startsWith("https://"),path:"/"};
+            const opts={httpOnly:true,sameSite:"lax" as const,secure:secureCookies(),path:"/"};
             response.cookies.set("portal_student_access",tokens.access_token,{...opts,maxAge:tokens.expires_in});
             response.cookies.set("portal_student_refresh",tokens.refresh_token,{...opts,maxAge:604800});
             return response;

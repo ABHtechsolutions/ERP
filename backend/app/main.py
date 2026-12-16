@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.core.database import make_engine, set_identity
 from app.core.pdf import text_pdf
+from app.core.client_ip import client_ip
 from app.modules import academic_calendar, student_registration, alumni_community, scholarships, mentor_appointments, campus_activities, staff_action_policy, student_oidc, staff_oidc, staff_reporting, student_campus
 from app.modules import academic_records, account_setup, admissions, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, management_analytics, notifications, quizzes, staff, staff_accounts, staff_exams, staff_finance, staff_marks, staff_mfa, staff_operations, staff_teaching, staff_workflows, student_documents, student_services, students, support
 
@@ -67,6 +68,8 @@ def create_app(
             os.environ.get("PORTAL_ENV") == "development"
             and os.environ.get("PORTAL_DEMO_ENABLED") == "1"
         )
+    if demo_enabled and (os.environ.get("VERCEL") or os.environ.get("PORTAL_ENV") == "production"):
+        raise ValueError("Demo mode must not run on a hosted or production deployment")
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -198,7 +201,7 @@ def create_app(
     @app.post("/api/v1/auth/login", response_model=auth.Tokens)
     def login(body: auth.Login, request: Request, response: Response):
         response.headers["Cache-Control"] = "no-store"
-        peer = request.client.host if request.client is not None else "unknown"
+        peer = client_ip(request)
         return auth.login(engine, body, peer, secret, demo_enabled)
 
     @app.post("/api/v1/auth/refresh", response_model=auth.Tokens)
@@ -305,7 +308,7 @@ def create_app(
     @app.post("/api/v1/staff/auth/login", response_model=auth.Tokens)
     def staff_login(body: auth.StaffLogin, request: Request, response: Response):
         response.headers["Cache-Control"] = "no-store"
-        peer = request.client.host if request.client is not None else "unknown"
+        peer = client_ip(request)
         if walkthrough and peer not in {"127.0.0.1", "::1"}:
             raise HTTPException(403, "The Staff walkthrough is available only on localhost")
         return auth.login(engine, body, peer, secret, demo_enabled, staff=True)
@@ -708,7 +711,7 @@ def create_app(
     def public_admission_inquiry(campus: Annotated[str, ApiPath(min_length=1,max_length=64)],
                                  body: admissions.PublicInquiry, request: Request, response: Response):
         response.headers["Cache-Control"] = "no-store"
-        peer = request.client.host if request.client else "unknown"
+        peer = client_ip(request)
         with engine.begin() as connection:
             outcome = admissions.submit_inquiry(connection, campus, body, peer, secret, demo_enabled)
         if outcome == "limited":

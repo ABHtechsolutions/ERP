@@ -12,10 +12,10 @@ import { isSupabase, sampleStudentDb, systemDb } from "../data/index.ts";
 import { hashPassword, readAuth, writeAuth } from "../data/sample.ts";
 import { env, supabaseDb } from "../data/supabase.ts";
 import { find, type Reader } from "../data/types.ts";
+import { secureCookies } from "../secure-cookies.ts";
 
 export const SESSION_COOKIE = "sp_session";
 const SESSION_SECONDS = 60 * 60 * 8;
-const secureCookies = () => (process.env.APP_URL ?? "").startsWith("https://");
 
 async function supabaseSession() {
   const store = await cookies();

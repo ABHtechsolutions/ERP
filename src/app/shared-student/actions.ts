@@ -3,6 +3,8 @@
 import { randomUUID } from "node:crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { secureCookies } from "@/lib/secure-cookies";
+import { forwardedClientIp } from "@/lib/portal/client-ip";
 import { backendRequest, enabled, recordId, sessionCookie, sessionPath } from "./backend";
 
 export async function sharedSignIn(form: FormData) {
@@ -12,14 +14,14 @@ export async function sharedSignIn(form: FormData) {
     redirect(sessionPath + "?error=1");
   }
   const response = await backendRequest("/auth/login", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+    method: "POST", headers: { "Content-Type": "application/json", ...await forwardedClientIp() }, body: JSON.stringify(data),
   }).catch(() => null);
   if (!response) redirect(sessionPath + "?error=2");
   if (!response.ok) redirect(sessionPath + "?error=1");
   const session: { access_token: string; expires_in: number } = await response.json();
   (await cookies()).set(sessionCookie, session.access_token, {
     httpOnly: true, sameSite: "lax", path: sessionPath,
-    secure: (process.env.APP_URL ?? "").startsWith("https://"),
+    secure: secureCookies(),
     maxAge: session.expires_in,
   });
   redirect(sessionPath);

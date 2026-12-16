@@ -1,12 +1,13 @@
 import "server-only";
 import { cookies } from "next/headers";
+import { secureCookies } from "../secure-cookies.ts";
 import { authenticatePortal } from "./auth.ts";
 import { portalJson, PortalApiError } from "./client.ts";
 import { studentReader, studentRow, type Profile } from "./student-reader.ts";
 
 export const ACCESS = "portal_student_access";
 export const REFRESH = "portal_student_refresh";
-const options = () => ({httpOnly:true, sameSite:"lax" as const, secure:(process.env.APP_URL ?? "").startsWith("https://"), path:"/"});
+const options = () => ({httpOnly:true, sameSite:"lax" as const, secure:secureCookies(), path:"/"});
 export async function studentToken() { return (await cookies()).get(ACCESS)?.value; }
 export async function fastapiSignIn(identifier:string,password:string):Promise<string|null> {
   const institution = process.env.PORTAL_INSTITUTION;
