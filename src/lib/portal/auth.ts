@@ -27,6 +27,13 @@ export async function authenticatePortal(
   } catch {
     return {ok:false,status:503,message:"The portal is temporarily unavailable. Please try again."};
   }
+  if (!response.ok) {
+    // Server-side log only (visible in Vercel Logs): the status and the API's short error text, never credentials.
+    if (response.status !== 401 && response.status !== 429) {
+      const detail = await response.text().then((text) => text.replace(/\s+/g, " ").slice(0, 200)).catch(() => "");
+      console.error(`[portal sign-in] backend answered ${response.status} ${response.statusText} at ${response.url}: ${detail}`);
+    }
+  }
   if (!response.ok) return {
     ok:false,status:response.status,
     message:response.status === 401 ? "Invalid ID or password." : response.status === 429 ?
