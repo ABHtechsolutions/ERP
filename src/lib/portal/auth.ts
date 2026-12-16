@@ -37,7 +37,7 @@ export async function authenticatePortal(
   if (!response.ok) return {
     ok:false,status:response.status,
     message:response.status === 401 ? "Invalid ID or password." : response.status === 429 ?
-      "Too many sign-in attempts. Please try again later." : "The portal could not complete sign-in.",
+      "Too many sign-in attempts. Please try again later." : `The portal could not complete sign-in (code ${response.status}).`,
   };
   try {
     const tokens = await response.json() as Partial<PortalTokens>;

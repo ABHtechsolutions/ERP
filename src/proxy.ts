@@ -6,7 +6,7 @@ import { createServerClient } from "@supabase/ssr";
 import { secureCookies } from "@/lib/secure-cookies";
 import { NextResponse, type NextRequest } from "next/server";
 
-const PUBLIC = ["/login", "/forgot-password", "/reset-password", "/auth/callback", "/api/payments/webhook"];
+const PUBLIC = ["/login", "/forgot-password", "/reset-password", "/auth/callback", "/api/payments/webhook", "/api/portal/status"];
 
 export async function proxy(request: NextRequest) {
   const mode=process.env.DATA_SOURCE??"fastapi";
