@@ -1,5 +1,6 @@
 // Sends signed-out visitors to /login and refreshes Supabase cookies.
 // This is a convenience only: every page and action checks the session itself.
+import {legacyStudentDestination,studentOidcRoute} from "./lib/portal/legacy-route";
 import { portalRequest } from "./lib/portal/client.ts";
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
@@ -7,10 +8,13 @@ import { NextResponse, type NextRequest } from "next/server";
 const PUBLIC = ["/login", "/forgot-password", "/reset-password", "/auth/callback", "/api/payments/webhook"];
 
 export async function proxy(request: NextRequest) {
+  const mode=process.env.DATA_SOURCE??"fastapi";
+  if(mode==="fastapi"&&request.nextUrl.pathname==="/shared-student")return NextResponse.redirect(new URL(legacyStudentDestination(request.nextUrl.searchParams.get("view"),request.nextUrl.searchParams.get("id")),request.url));
   if (request.nextUrl.pathname === "/shared-student" || request.nextUrl.pathname.startsWith("/shared-student/")) return NextResponse.next();
   // The real backend is the default. The old sample/Supabase modes run only when DATA_SOURCE asks for them
   // (developer and test use) and never on a Vercel production deployment.
-  if (process.env.DATA_SOURCE === "fastapi") {
+  if (mode === "fastapi") {
+    if(studentOidcRoute(request.nextUrl.pathname))return NextResponse.next();
     if(request.nextUrl.pathname.startsWith("/api/") && !request.nextUrl.pathname.startsWith("/api/portal/"))return new NextResponse(null,{status:404});
     if (PUBLIC.includes(request.nextUrl.pathname) || request.cookies.has("portal_student_access")) return NextResponse.next();
     const refresh=request.cookies.get("portal_student_refresh")?.value;
