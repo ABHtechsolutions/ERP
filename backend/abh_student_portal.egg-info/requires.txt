@@ -1,0 +1,14 @@
+alembic<2,>=1.14
+argon2-cffi<27,>=23
+fastapi<1,>=0.115
+openpyxl<4,>=3.1
+psycopg[binary]<4,>=3.2
+pydantic<3,>=2.7
+PyJWT[crypto]<3,>=2.10
+python-dotenv<2,>=1
+SQLAlchemy<2.1,>=2.0
+uvicorn<1,>=0.34
+
+[test]
+httpx<1,>=0.27
+pytest<10,>=8

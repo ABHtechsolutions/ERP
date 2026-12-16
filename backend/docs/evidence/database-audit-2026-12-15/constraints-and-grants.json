@@ -1,6 +1,0 @@
-{
-  "unvalidated_constraints": 0,
-  "invalid_indexes": 0,
-  "pgcrypto_schema": "extensions",
-  "runtime_selectable_tables": 54
-}
