@@ -77,7 +77,7 @@ def main():
     def interrupted(*unused):raise KeyboardInterrupt
     signal.signal(signal.SIGTERM,interrupted)
     try:
-        children.append(subprocess.Popen([sys.executable,'-m','scripts.run_shared_backend','--env-file',str(path),'--port',str(args.backend_port)],cwd=root/'backend',env=env))
+        children.append(subprocess.Popen([sys.executable,'-m','scripts.run_shared_backend','--env-file',str(path),'--port',str(args.backend_port),'--student-url',f'http://127.0.0.1:{args.frontend_port}/login'],cwd=root/'backend',env=env))
         healthy=False
         for _ in range(30):
             if children[0].poll() is not None:break

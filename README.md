@@ -157,3 +157,5 @@ After changing `src/lib/schema.ts`, run `npm run db:generate`.
 | `npm run smoke`: pages missing or old | Run `npm run build` first. |
 | `EBADENGINE` warning | Upgrade Node: `brew update && brew upgrade node` |
 | Odd errors after updating packages | `rm -rf .next node_modules && npm install` |
+
+The shared local launcher prints separate Student and Staff sign-in links. Open the Student link ending in `/login` or the Staff link ending in `/demo/staff`. The backend root and `/login` redirect to the configured local Student UI. `/docs` remains the API reference and does not sign users into the dashboard. With custom launcher ports, use the links printed by that launcher.
