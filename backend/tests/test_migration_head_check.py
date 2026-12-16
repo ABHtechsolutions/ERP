@@ -19,5 +19,9 @@ def test_head_check_matches_real_disposable_schema_without_writes(monkeypatch,ca
     monkeypatch.setattr(sys,'argv',['check','--test-environment'])
     main()
     output=capsys.readouterr().out
-    assert '0088_academic_calendar_events' in output
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    for head in ScriptDirectory.from_config(Config("alembic.ini")).get_heads():
+        assert f"Code head: {head}" in output
+        assert f"Database head: {head}" in output
     assert 'PASS: migration heads match (read-only)' in output

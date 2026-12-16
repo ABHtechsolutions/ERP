@@ -22,7 +22,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.core.database import make_engine, set_identity
 from app.core.pdf import text_pdf
-from app.modules import academic_calendar, staff_action_policy, staff_oidc, staff_reporting, student_campus
+from app.modules import academic_calendar, staff_action_policy, student_oidc, staff_oidc, staff_reporting, student_campus
 from app.modules import academic_records, account_setup, admissions, assessment_authoring, assignments, auth, exams_results, fees, learning, leave_requests, management_analytics, notifications, quizzes, staff, staff_accounts, staff_exams, staff_finance, staff_marks, staff_mfa, staff_operations, staff_teaching, staff_workflows, student_documents, student_services, students, support
 
 bearer = HTTPBearer(auto_error=False)
@@ -210,6 +210,45 @@ def create_app(
         ):
             raise HTTPException(412, "Set up your authenticator before opening Staff tools.")
         return identity
+
+    student_oidc_provider = student_oidc.Provider.configured()
+
+    @app.get("/api/v1/auth/oidc")
+    def student_oidc_status(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return {"institution": student_oidc_provider.institution if student_oidc_provider else None}
+
+    @app.get("/api/v1/auth/oidc/start")
+    def student_oidc_start():
+        if student_oidc_provider is None:
+            raise HTTPException(404, "Student SSO is unavailable")
+        location, cookie = student_oidc.start(student_oidc_provider, secret)
+        response = RedirectResponse(location, status_code=303, headers={"Cache-Control": "no-store"})
+        response.set_cookie(student_oidc.STATE_COOKIE, cookie, max_age=300, secure=True, httponly=True, samesite="lax")
+        response.delete_cookie(student_oidc.GRANT_COOKIE, secure=True, httponly=True)
+        return response
+
+    @app.get(student_oidc.CALLBACK)
+    def student_oidc_callback(request: Request, code: Annotated[str, Query(max_length=4096)],
+                            state: Annotated[str, Query(max_length=64)]):
+        if student_oidc_provider is None:
+            raise HTTPException(404, "Student SSO is unavailable")
+        grant = student_oidc.callback(engine, student_oidc_provider, secret, request.cookies.get(student_oidc.STATE_COOKIE), code, state)
+        response = JSONResponse({"status": "identity_verified", "next": "/api/v1/auth/oidc/finish"}, headers={
+            "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+        })
+        response.delete_cookie(student_oidc.STATE_COOKIE, secure=True, httponly=True)
+        response.set_cookie(student_oidc.GRANT_COOKIE, grant, max_age=180, secure=True, httponly=True, samesite="strict")
+        return response
+
+    @app.post("/api/v1/auth/oidc/finish", response_model=auth.Tokens)
+    def student_oidc_finish(body: student_oidc.Finish, request: Request, response: Response):
+        if student_oidc_provider is None:
+            raise HTTPException(404, "Student SSO is unavailable")
+        response.headers["Cache-Control"] = "no-store"
+        tokens = student_oidc.finish(engine, student_oidc_provider, secret, request.cookies.get(student_oidc.GRANT_COOKIE))
+        response.delete_cookie(student_oidc.GRANT_COOKIE, secure=True, httponly=True)
+        return tokens
 
     oidc_provider = staff_oidc.Provider.configured() if limited_launch else None
 
