@@ -136,8 +136,11 @@ def main() -> None:
     students = rows(args.students, {"roll_number", "full_name", "email", "program_code"}) if args.students else []
     staff = rows(args.staff, {"email", "full_name", "roles"}) if args.staff else []
     url = make_url(os.environ["PORTAL_MIGRATION_DATABASE_URL"])
-    if url.username != "portal_owner":
-        raise SystemExit("Use the portal_owner connection in PORTAL_MIGRATION_DATABASE_URL")
+    login = url.username or ""
+    on_supabase_pooler = (url.host or "").endswith(".pooler.supabase.com")
+    if login != "portal_owner" and not (on_supabase_pooler and login.startswith("portal_owner.")):
+        raise SystemExit(f"PORTAL_MIGRATION_DATABASE_URL must log in as portal_owner (or portal_owner.PROJECTREF on the "
+                         f"Supabase pooler). It currently uses '{login or '(none)'}'.")
 
     engine = create_engine(url)
     credentials: list[tuple[str, str, str, str]] = []
