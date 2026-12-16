@@ -12,9 +12,7 @@
     "start": "next start -H 127.0.0.1",
     "lint": "eslint .",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "vitest run",
-    "staff": "node --env-file-if-exists=.env.local scripts/staff.ts",
-    "smoke": "node scripts/smoke.ts"
+    "test": "vitest run"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.12",
